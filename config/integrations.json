@@ -1,0 +1,62 @@
+{
+  "rsrs": {
+    "enabled": true,
+    "interval_sec": 3,
+    "limit": 20,
+    "actions": ["create", "update", "delete", "restore"],
+    "baseline": "skip",
+    "privacy": "title_only",
+    "speak": false,
+    "speak_actions": ["create"],
+    "max_events_per_tick": 3,
+    "aggregate_window_sec": 10,
+    "cooldown_sec": 5,
+    "title_repeat_sec": 1800
+  },
+  "starmem": {
+    "enabled": false,
+    "semantic": false,
+    "write_turns": true,
+    "recall_limit": 5,
+    "min_chars": 4,
+    "max_write_chars": 1200,
+    "persona": "deskpet",
+    "project": "deskpet",
+    "node": "",
+    "kernel": "",
+    "home": ""
+  },
+  "sync": {
+    "enabled": true,
+    "port": 37021,
+    "discover_port": 37021,
+    "delete_policy": "keep",
+    "scope_project": false
+  },
+  "appearance": {
+    "skin": "",
+    "hidden_skins": []
+  },
+  "asr": {
+    "enabled": true,
+    "provider": "dashscope",
+    "model": "paraformer-realtime-v2",
+    "api_key_env": "ALIBABA_CLOUD_ACCESS_KEY_ID",
+    "sample_rate": 16000,
+    "silence_timeout": 1.2,
+    "first_wait_timeout": 20,
+    "total_timeout": 60,
+    "auto_submit": true
+  },
+  "tts": {
+    "enabled": true,
+    "provider": "auto",
+    "model": "cosyvoice-v2",
+    "voice": "longxiaochun_v2",
+    "edge_voice": "zh-CN-XiaoxiaoNeural",
+    "sapi_voice": "",
+    "rate": "+0%",
+    "volume": 90,
+    "lip_sync": true
+  }
+}

@@ -1,0 +1,34 @@
+# 密钥与本地环境（保留示例文件）
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+venv-*/
+
+# 构建产物
+build/
+dist/
+CMakeCache.txt
+CMakeFiles/
+
+# 日志与运行时数据
+*.log
+*.log.*
+tts_sound.txt
+/data/
+/chart/data/
+.preview/
+
+# 本地备份与 IDE / OS
+.rsrs-bak/
+*.bak
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

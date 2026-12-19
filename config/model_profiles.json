@@ -1,0 +1,341 @@
+{
+  "_说明": "本开源版仅包含已确认可公开再分发的模型：大肥鱼（已获作者授权，须署名）与 Live2D 官方示例模型（受 Free Material License / 示例数据条款约束，非开源许可，须附版权声明）。profiles 按 model3.json 相对路径匹配动作/开关语义；skins 是右键“皮肤”与 /skin 的展示目录，credit/license/source 为署名与授权元数据；隐藏哪些皮肤由 integrations.json 的 appearance.hidden_skins 控制。",
+  "defaults": {
+    "idle_group": "Idle"
+  },
+  "profiles": {
+    "Resources/DeepSeekChan/大肥鱼.model3.json": {
+      "label": "大肥鱼（DeepSeek-chan）",
+      "window": [
+        400,
+        600
+      ],
+      "idle_group": "Idle",
+      "random_effects": [
+        "key1",
+        "key2",
+        "key3",
+        "key4",
+        "key5",
+        "key6",
+        "key7",
+        "key8",
+        "key9",
+        "key10",
+        "key11",
+        "key12",
+        "key13"
+      ],
+      "specials": [
+        {
+          "label": "脱捕（13 秒表演）",
+          "group": "Special",
+          "index": 0
+        }
+      ],
+      "switches": [
+        {
+          "id": "hand_chest",
+          "group": "手部动作",
+          "exclusive": "hands",
+          "label": "抚胸",
+          "param": "Movement2",
+          "on": 1.0,
+          "off": 0.0,
+          "motion_on": [
+            "TapBody",
+            0
+          ],
+          "motion_off": [
+            "TapBody",
+            1
+          ]
+        },
+        {
+          "id": "hand_foxtail",
+          "group": "手部动作",
+          "exclusive": "hands",
+          "label": "狗尾草",
+          "param": "Movement1",
+          "on": 1.0,
+          "off": 0.0,
+          "motion_on": [
+            "TapBody",
+            2
+          ],
+          "motion_off": [
+            "TapBody",
+            3
+          ]
+        },
+        {
+          "id": "hand_index",
+          "group": "手部动作",
+          "exclusive": "hands",
+          "label": "竖食指",
+          "param": "Movement3",
+          "on": 1.0,
+          "off": 0.0,
+          "motion_on": [
+            "TapBody",
+            4
+          ],
+          "motion_off": [
+            "TapBody",
+            5
+          ]
+        },
+        {
+          "id": "key1",
+          "group": "表情效果",
+          "label": "黑脸",
+          "param": "key1",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key2",
+          "group": "表情效果",
+          "label": "流泪",
+          "param": "key2",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key3",
+          "group": "表情效果",
+          "exclusive": "eyes",
+          "label": "圈圈眼",
+          "param": "key3",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key4",
+          "group": "表情效果",
+          "exclusive": "eyes",
+          "label": "爱心眼",
+          "param": "key4",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key5",
+          "group": "表情效果",
+          "exclusive": "eyes",
+          "label": "＞＜眼",
+          "param": "key5",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key6",
+          "group": "表情效果",
+          "exclusive": "eyes",
+          "label": "屑屑眼",
+          "param": "key6",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key7",
+          "group": "表情效果",
+          "label": "脸红",
+          "param": "key7",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key8",
+          "group": "表情效果",
+          "label": "加载（思考）",
+          "param": "key8",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key9",
+          "group": "表情效果",
+          "label": "兔牙",
+          "param": "key9",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key10",
+          "group": "表情效果",
+          "label": "钢盆",
+          "param": "key10",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key11",
+          "group": "表情效果",
+          "label": "黑框眼镜",
+          "param": "key11",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key12",
+          "group": "表情效果",
+          "label": "单片眼镜",
+          "param": "key12",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "key13",
+          "group": "表情效果",
+          "label": "流冷汗",
+          "param": "key13",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "clothes1",
+          "group": "服装体型",
+          "label": "长裙",
+          "param": "Clothes1",
+          "on": 0.0,
+          "off": 1.0
+        },
+        {
+          "id": "body_default",
+          "group": "服装体型",
+          "exclusive": "body",
+          "radio": true,
+          "default": true,
+          "label": "体型 0（默认）",
+          "param": "Clothes2",
+          "on": 0.0,
+          "off": 0.0
+        },
+        {
+          "id": "body_1",
+          "group": "服装体型",
+          "exclusive": "body",
+          "radio": true,
+          "label": "体型 1",
+          "param": "Clothes2",
+          "on": 0.4,
+          "off": 0.0
+        },
+        {
+          "id": "body_2",
+          "group": "服装体型",
+          "exclusive": "body",
+          "radio": true,
+          "label": "体型 2",
+          "param": "Clothes2",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "clothes3",
+          "group": "服装体型",
+          "label": "胸口衣服",
+          "param": "Clothes3",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "clothes4",
+          "group": "服装体型",
+          "label": "脱鞋",
+          "param": "Clothes4",
+          "on": 1.0,
+          "off": 0.0
+        },
+        {
+          "id": "clothes5",
+          "group": "服装体型",
+          "label": "尾巴收起",
+          "param": "Clothes5",
+          "on": 0.0,
+          "off": 1.0
+        }
+      ]
+    },
+    "Resources/v3/Haru/Haru.model3.json": {
+      "label": "Haru（官方示例）",
+      "idle_group": "Idle"
+    },
+    "Resources/v3/Mao/Mao.model3.json": {
+      "label": "Mao（猫娘）",
+      "idle_group": "Idle"
+    },
+    "Resources/v3/Hiyori/Hiyori.model3.json": {
+      "label": "Hiyori（官方示例）"
+    },
+    "Resources/v3/Mark/Mark.model3.json": {
+      "label": "Mark（官方示例）"
+    },
+    "Resources/v3/Rice/Rice.model3.json": {
+      "label": "Rice（官方示例）"
+    },
+    "Resources/v3/Wanko/Wanko.model3.json": {
+      "label": "Wanko（官方示例）"
+    }
+  },
+  "skins": [
+    {
+      "id": "dafeiyu",
+      "label": "大肥鱼（DeepSeek-chan）",
+      "path": "Resources/DeepSeekChan/大肥鱼.model3.json",
+      "credit": "神宫凉子 / 霓虹猫_NeonNeko",
+      "license": "作者已授权开源（2026-12-19）；须署名 神宫凉子 / 霓虹猫_NeonNeko",
+      "source": "DeepSeek 免费公皮（大肥鱼）",
+      "default": true
+    },
+    {
+      "id": "haru",
+      "label": "Haru（官方示例）",
+      "path": "Resources/v3/Haru/Haru.model3.json",
+      "credit": "Live2D Inc. 官方示例（Live2D原创角色）",
+      "license": "Live2D Free Material License + Live2D Cubism 示例数据使用条款（非开源许可；须附版权声明）",
+      "source": "Resources/v3/Haru（Live2D 官方示例）"
+    },
+    {
+      "id": "mao",
+      "label": "Mao（猫娘）",
+      "path": "Resources/v3/Mao/Mao.model3.json",
+      "credit": "Live2D Inc. 官方示例（Live2D原创角色）",
+      "license": "Live2D Free Material License + Live2D Cubism 示例数据使用条款（非开源许可；须附版权声明）",
+      "source": "Resources/v3/Mao（Live2D 官方示例）"
+    },
+    {
+      "id": "hiyori",
+      "label": "Hiyori（官方示例）",
+      "path": "Resources/v3/Hiyori/Hiyori.model3.json",
+      "credit": "Live2D Inc. 官方示例（Live2D原创角色）",
+      "license": "Live2D Free Material License（须附版权声明；不得改动角色设计；非开源许可）",
+      "source": "Resources/v3/Hiyori（Live2D 官方示例）"
+    },
+    {
+      "id": "mark",
+      "label": "Mark（官方示例）",
+      "path": "Resources/v3/Mark/Mark.model3.json",
+      "credit": "Live2D Inc. 官方示例（Live2D原创角色）",
+      "license": "Live2D Free Material License（须附版权声明；保持卡通特性；非开源许可）",
+      "source": "Resources/v3/Mark（Live2D 官方示例）"
+    },
+    {
+      "id": "rice",
+      "label": "Rice（官方示例）",
+      "path": "Resources/v3/Rice/Rice.model3.json",
+      "credit": "Live2D Inc. 官方示例（Live2D原创角色）",
+      "license": "Live2D Free Material License + Live2D Cubism 示例数据使用条款（非开源许可；须附版权声明）",
+      "source": "Resources/v3/Rice（Live2D 官方示例）"
+    },
+    {
+      "id": "wanko",
+      "label": "Wanko（官方示例）",
+      "path": "Resources/v3/Wanko/Wanko.model3.json",
+      "credit": "Live2D Inc. 官方示例（Live2D原创角色）",
+      "license": "Live2D Free Material License（须附版权声明；尊重年糕设定；非开源许可）",
+      "source": "Resources/v3/Wanko（Live2D 官方示例）"
+    }
+  ]
+}

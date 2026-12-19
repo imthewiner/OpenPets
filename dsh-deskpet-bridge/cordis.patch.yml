@@ -1,0 +1,13 @@
+# dsh-deskpet-bridge 的 bundle patch：把桥接插件挂进 DSH 配置树。
+# id 必须与包名一致，且该行不能写行尾注释（DSH STORE 预检按正则抓 id）。
+- insert:
+    - id: dsh-deskpet-bridge
+      name: 'dsh-deskpet-bridge'
+      config:
+        enabled: true
+        # controlFile 留空 = 默认 %LOCALAPPDATA%\DeskPet\control.json
+        controlFile: ''
+        # turn/end 完成时是否让桌宠 TTS 说“搞定！”
+        speakOnComplete: false
+        # tool/call、todo/write 这类高频事件的最小间隔（毫秒）
+        cooldownMs: 5000

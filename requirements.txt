@@ -1,0 +1,16 @@
+# 核心界面与 Live2D（必需）
+PyQt5>=5.15
+PyOpenGL>=3.1
+live2d-py>=0.5.4
+keyboard>=0.13
+
+# 对话 / 语音（可选；不装则桌宠主体仍可运行）
+requests>=2.25
+python-dotenv>=0.19
+dashscope>=1.20
+pyaudio>=0.2.11
+numpy>=1.20
+Pillow>=9.0
+edge-tts>=6.0
+pyttsx3>=2.90
+cryptography>=38.0
