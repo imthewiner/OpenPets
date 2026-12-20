@@ -4,7 +4,7 @@
 
 ## 1. live2d-py（MIT）
 
-`live2d-py` 的 Python 封装、C++ Wrapper、构建脚本与文档来自 [Arkueid/live2d-py](https://github.com/Arkueid/live2d-py)，适用 MIT License：
+`live2d-py` 的 Python 封装来自 [Arkueid/live2d-py](https://github.com/Arkueid/live2d-py)，通过 `requirements.txt` 从 PyPI 安装，本仓库不包含其源码或 C++ Wrapper；适用 MIT License：
 
 ```text
 MIT License
@@ -32,18 +32,12 @@ SOFTWARE.
 
 仓库根目录 `LICENSE` 为同一 MIT 许可文本；DeskPet / OpenPets 对应用层的增补与修改在 MIT 许可下提供。
 
-## 2. Live2D Cubism Components（非 MIT）
+## 2. Live2D Cubism 官方示例模型（非 MIT）
 
-以下目录与文件属于 Live2D Cubism Components，适用 Live2D 各自许可，**不属于 MIT 许可**：
-
-- `Live2D/Core/`：Live2D Cubism Core，适用 **Live2D Proprietary Software License**。可再分发的文件清单见 `Live2D/Core/RedistributableFiles.txt`，条款索引见 `Live2D/Core/LICENSE.md`。
-- `Live2D/Framework/`：Live2D Cubism Framework，适用 **Live2D Open Software License**，条款索引见 `Live2D/Framework/LICENSE.md`。
-- `Resources/v3/` 下的 Live2D 官方示例模型：适用 **Live2D Free Material License Agreement** 与 **Live2D Cubism 素材样本使用授权要求**，详见 `Resources/v3/README.md`。
+`Resources/v3/` 下的 Live2D 官方示例模型适用 **Live2D Free Material License Agreement** 与 **Live2D Cubism 素材样本使用授权要求**，**不属于 MIT 许可**，详见 `Resources/v3/README.md`。
 
 Live2D 许可信息与原文以 Live2D 官方网站为准：
 
-- Live2D Open Software License：<https://www.live2d.com/eula/live2d-open-software-license-agreement_cn.html>
-- Live2D Proprietary Software License：<https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_cn.html>
 - Live2D Free Material License：<https://www.live2d.com/eula/live2d-free-material-license-agreement_cn.html>
 - Live2D Cubism 素材样本使用授权要求：<https://www.live2d.com/eula/live2d-sample-model-terms_cn.html>
 
@@ -76,4 +70,4 @@ Live2D 许可信息与原文以 Live2D 官方网站为准：
 
 - 本仓库未包含未确认授权或不允许再分发的第三方模型（不包含 llny、nn、public_motions、Natori、v2 等模型）。
 - 可选集成（rsrs、starmem）为外部程序，本仓库不包含其源码或二进制；使用前请自行确认其各自的许可。
-- 通过 `pip` 安装的第三方 Python 包（PyQt5、PyOpenGL、requests、dashscope、edge-tts、pyaudio 等）不随本仓库分发，适用各自许可证。
+- 通过 `pip` 安装的第三方 Python 包（live2d-py、PyQt5、PyOpenGL、requests、dashscope、edge-tts、pyaudio 等）不随本仓库分发，适用各自许可证。

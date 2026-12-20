@@ -27,8 +27,6 @@ chart/                   ASR / Qwen / TTS 模块
 config/                  仓库层默认配置（model_profiles.json、integrations.json）
 Resources/DeepSeekChan/  大肥鱼（DeepSeek-chan）皮肤
 Resources/v3/            Live2D 官方示例模型（Haru / Hiyori / Mao / Mark / Rice / Wanko）
-Live2D/                  Live2D Cubism Core / Framework 源码与二进制（各自许可，非 MIT）
-Wrapper/ package/         live2d-py 的 Python C 扩展封装与构建文件
 tests/ tools/            回归测试与模型资源工具
 dsh-deskpet-bridge/      DSH 会话事件转发插件
 ```
@@ -102,8 +100,8 @@ dsh-deskpet-bridge/      DSH 会话事件转发插件
 
 ### 3. 代码许可证
 
-- `live2d-py` 上游代码：MIT License，Copyright (c) 2024 Arkueid（见 [`LICENSE`](LICENSE)）
-- DeskPet / OpenPets 修改部分在 MIT 许可下提供；Live2D Cubism Core / Framework / 官方示例模型、大肥鱼模型不适用 MIT，分别适用各自许可或作者授权
+- `live2d-py`（第三方 pip 依赖）：MIT License，Copyright (c) 2024 Arkueid（本仓库根目录 [`LICENSE`](LICENSE) 保留同一 MIT 文本）
+- DeskPet / OpenPets 修改部分在 MIT 许可下提供；Live2D 官方示例模型、大肥鱼模型不适用 MIT，分别适用各自许可或作者授权
 - 第三方组件与模型声明汇总见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 
 ## 配置与运行数据
