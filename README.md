@@ -1,6 +1,6 @@
 # OpenPets（DeskPet）
 
-基于 `live2d-py` 的 Windows 开源 Live2D 桌面宠物。项目由 DeskPet 脱敏整理而来：移除了本机路径、密钥与未授权模型，只保留已确认可公开再分发的皮肤资源。
+基于 `live2d-py` 的 Windows 源码公开 Live2D 桌面宠物。项目由 DeskPet 脱敏整理而来：移除了本机路径、密钥与未授权模型，只保留已确认可公开再分发的皮肤资源。
 
 ## 功能
 
@@ -100,8 +100,12 @@ dsh-deskpet-bridge/      DSH 会话事件转发插件
 
 ### 3. 代码许可证
 
-- `live2d-py`（第三方 pip 依赖）：MIT License，Copyright (c) 2024 Arkueid（本仓库根目录 [`LICENSE`](LICENSE) 保留同一 MIT 文本）
-- DeskPet / OpenPets 修改部分在 MIT 许可下提供；Live2D 官方示例模型、大肥鱼模型不适用 MIT，分别适用各自许可或作者授权
+- OpenPets / DeskPet 原创应用层代码与文档：**PolyForm Noncommercial License 1.0.0**（根目录 [`LICENSE`](LICENSE)、[`NOTICE`](NOTICE)）
+  - 仅限非商业用途；商业使用须另行取得许可，联系 **WX/QQ: 4388887**
+  - 再分发、修改或发布二开版本须保留 `NOTICE` 中的 `Required Notice`，并注明原开源地址：<https://github.com/imthewiner/OpenPets>
+  - 该许可为源码可见（source-available）许可，不是 OSI 批准的开源许可证
+- `live2d-py`（第三方 pip 依赖）：MIT License，Copyright (c) 2024 Arkueid；不随本仓库分发源码，MIT 全文见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+- Live2D 官方示例模型、大肥鱼模型不适用 PolyForm 许可，分别适用各自许可或作者授权
 - 第三方组件与模型声明汇总见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
 
 ## 配置与运行数据

@@ -20,7 +20,7 @@
 - Live2D Cubism 素材样本使用授权要求
   <https://www.live2d.com/eula/live2d-sample-model-terms_cn.html>
 
-这些模型**不是开源素材**，不得按本仓库的 MIT 许可再分发。一般用户及小规模企业（最近会计年度营收低于 1000 万日元）可按条款用于商业或非商业的创作、变更与发布；中大规模企业需按 Live2D 要求确认 Cubism SDK Release License 等条款。条款可能更新，使用前请以官方最新页面为准。
+这些模型**不是开源素材**，不得按本仓库的 PolyForm Noncommercial 1.0.0 许可再分发。一般用户及小规模企业（最近会计年度营收低于 1000 万日元）可按条款用于商业或非商业的创作、变更与发布；中大规模企业需按 Live2D 要求确认 Cubism SDK Release License 等条款。条款可能更新，使用前请以官方最新页面为准。
 
 ## 版权声明
 

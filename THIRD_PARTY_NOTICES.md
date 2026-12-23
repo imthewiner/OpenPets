@@ -30,7 +30,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-仓库根目录 `LICENSE` 为同一 MIT 许可文本；DeskPet / OpenPets 对应用层的增补与修改在 MIT 许可下提供。
+仓库根目录 `LICENSE` 为 PolyForm Noncommercial License 1.0.0，`NOTICE` 含 `Required Notice`；OpenPets / DeskPet 对应用层的原创增补与修改在该许可下提供（仅限非商业用途，商业使用联系 WX/QQ: 4388887；二开须保留 `Required Notice` 并注明原开源地址 <https://github.com/imthewiner/OpenPets>）。该许可不是 OSI 批准的开源许可证。
 
 ## 2. Live2D Cubism 官方示例模型（非 MIT）
 
@@ -62,9 +62,9 @@ Live2D 许可信息与原文以 Live2D 官方网站为准：
 - 模型名称：DeepSeek-chan（大肥鱼）
 - 原画及拆分：**神宫凉子**
 - Live2D 建模：**霓虹猫_NeonNeko**
-- 授权状态：已联系原作者确认，可在声明原作者的前提下开源及公开再分发；使用与再分发须保留上述署名。
+- 授权状态：已联系原作者确认，可在声明原作者的前提下公开再分发；使用、修改、再分发须保留上述署名。原作者作品的商业使用须另行确认作者授权范围；本仓库工程代码的商业授权联系 WX/QQ: 4388887。
 
-该模型的版权归原作者所有，不适用 MIT 许可；详细署名与授权说明见 `Resources/DeepSeekChan/CREDITS.md`。
+该模型的版权归原作者所有，不适用 MIT 或本仓库的 PolyForm Noncommercial 许可；详细署名与授权说明见 `Resources/DeepSeekChan/CREDITS.md`。
 
 ## 5. 其他说明
 
