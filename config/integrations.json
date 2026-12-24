@@ -37,6 +37,24 @@
     "skin": "",
     "hidden_skins": []
   },
+  "hotkeys": {
+    "enabled": true,
+    "open_chat": "ctrl+space",
+    "toggle_chat": "ctrl+shift+space",
+    "open_menu": "ctrl+alt+m",
+    "random_motion": "",
+    "random_effect": "",
+    "toggle_pet": "",
+    "toggle_passthrough": "",
+    "stop_action": ""
+  },
+  "performance": {
+    "fps": 24,
+    "idle_fps": 15,
+    "fullscreen_fps": 8,
+    "idle_seconds": 15,
+    "restart_hours": 6
+  },
   "asr": {
     "enabled": true,
     "provider": "dashscope",
@@ -58,5 +76,39 @@
     "rate": "+0%",
     "volume": 90,
     "lip_sync": true
+  },
+  "ai": {
+    "mode": "api_key",
+    "api_key": "",
+    "api_key_env": "ALIBABA_CLOUD_ACCESS_KEY_ID",
+    "tools_enabled": true,
+    "max_tool_rounds": 3,
+    "fallback_replies": [
+      "没有大米饭了，脑子转不动了……主人，帮我配个AI吧。",
+      "我还没有接上AI……主人，给我填个API Key或者开个headless吧。",
+      "脑子空空的，转不动啦……先陪我发会儿呆吧。"
+    ]
+  },
+  "headless": {
+    "kind": "opencode",
+    "bin": "",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "agent": "",
+    "timeout_secs": 120,
+    "workdir": "",
+    "auto": false,
+    "standalone": true,
+    "isolate_config": true,
+    "allow_tools": ["websearch", "webfetch"],
+    "max_turns": 0,
+    "allowed_tools": "",
+    "disallowed_tools": "",
+    "extra_args": [],
+    "token": "",
+    "token_env": "",
+    "args": [],
+    "env": [],
+    "models": [],
+    "output": ""
   }
 }

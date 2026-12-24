@@ -5,6 +5,7 @@
 ## 功能
 
 - Live2D v3 桌面宠物：透明窗口、点击穿透、按部位互动、动作 / 表情 / 效果 / 换肤
+- 全局快捷键：默认 `Ctrl+Space` 快速打开对话窗口并聚焦输入框，右键「设置 → 快捷键」可逐项修改
 - 可选语音链路：麦克风 ASR、Qwen 对话、TTS 播报（DashScope / edge-tts / Windows SAPI）
 - 本地控制面 HTTP API + MCP 服务（`pet_mcp_server.py`）
 - 可选记忆集成：rsrs 动态监听、starmem 星核记忆、跨设备 P2P 同步（均为外部可选程序，仓库不含其源码）
@@ -76,6 +77,38 @@ dsh-deskpet-bridge/      DSH 会话事件转发插件
 
    默认皮肤为大肥鱼；`DESKPET_MODEL` 环境变量或 `--model` 可切换皮肤。
 
+## AI 对话（两种模式 + 无 AI 兜底）
+
+入口：对话窗口底部「AI 配置」按钮、桌宠右键一级菜单「AI / Headless 配置」、右键「设置 → AI 对话」、托盘右键「AI / Headless 配置」均可切换两种后端，配置写在 `%LOCALAPPDATA%\DeskPet\integrations.json`：
+
+1. **API Key（百炼）**：在菜单里填写 DashScope API Key，或使用 `.env` 的 `ALIBABA_CLOUD_ACCESS_KEY_ID` / `DASHSCOPE_API_KEY`，走原有 `chart/qwen.py` 的云端 Qwen。默认开启工具调用（`ai.tools_enabled=true`）：问天气等问题时，Qwen 先调用本地 `get_weather` 工具（Open-Meteo）拿实时结果再回复；查询失败会把失败原因交回模型，让它如实说明没查到再回答。可用 `ai.max_tool_rounds` 限制工具往返轮数（默认 3）。
+2. **Headless Agent（本地）**：参考 respire-memtool 的 agent 配置，用子进程直调本机 `opencode` / `Qoder CLI` / 自定义 CLI。`headless` 段支持 `kind`、`bin`、`model`、`agent`、`timeout_secs`、`workdir`、`auto`、`standalone`、`allow_tools`、`max_turns`、`allowed_tools`、`disallowed_tools`、`extra_args`、`token`、`token_env`、`args`、`env`、`output`；默认使用 `%LOCALAPPDATA%\DeskPet\agent-workspace` 独立工作区。opencode 工作区默认只放行 `websearch` / `webfetch` 两个只读联网工具（`headless.allow_tools` 可改，空列表则回到全拒），其余工具（shell/read/edit 等）仍拒绝；agent 可先查天气等实时信息再回复，查不到就按提示回复。`standalone=true` 时每次用 `--standalone` 私有服务，避免复用带旧代理环境的后台服务；`isolate_config=true` 时给子进程单独的 `XDG_CONFIG_HOME`（工作区下 `opencode-config`），不加载用户全局 opencode 的 instructions/MCP/插件，只保留工作区权限配置。默认工作区放在 `%PUBLIC%\DeskPet\agent-workspace`（不在用户目录下），避免 opencode 向上合并 `~/AGENTS.md` 等全局提示；如自定义 `headless.workdir` 在用户目录内，仍可能读到上级 `AGENTS.md`。headless 仍使用 agent 自己的模型 provider 凭证与额度，不等于离线模型。
+3. **无 AI 兜底**：未填 API Key（且未选择 headless）时不再报 401，而是随机回默认固定语句，例如「没有大米饭了，脑子转不动了……主人，帮我配个AI吧。」；可用 `ai.fallback_replies` 覆盖。
+
+记忆指令不依赖 AI，随时可用：
+
+- `记住<内容>`：把内容写入星核记忆（需启用星核记忆）。
+- `想想<关键词>`：从星核记忆检索并直接显示结果。
+
+## 快捷键
+
+全局快捷键默认开启，可在右键「设置 → 快捷键」逐项修改（点一项后输入组合键，留空清除），配置写入 `%LOCALAPPDATA%\DeskPet\integrations.json` 的 `hotkeys` 段：
+
+| 动作 id | 菜单名称 | 默认组合键 | 说明 |
+| --- | --- | --- | --- |
+| `open_chat` | 快速对话 | `ctrl+space` | 打开对话窗口并聚焦输入框；已打开时只聚焦、不关闭 |
+| `toggle_chat` | 切换对话窗口 | `ctrl+shift+space` | 打开 / 关闭对话窗口 |
+| `open_menu` | 打开操作菜单 | `ctrl+alt+m` | 弹出桌宠右键操作菜单 |
+| `random_motion` | 随机动作 | 空 | 触发随机动作 |
+| `random_effect` | 随机效果 | 空 | 触发随机表情 / 效果 |
+| `toggle_pet` | 隐藏/显示宠物 | 空 | 在托盘隐藏与恢复显示之间切换 |
+| `toggle_passthrough` | 切换点击穿透 | 空 | 开关透明处点击穿透 |
+| `stop_action` | 停止动作并回到待机 | 空 | 停止当前动作并复位 |
+
+- `hotkeys.enabled` 为总开关；各动作值为空字符串表示未绑定。
+- 组合键语法与 `keyboard` 库一致（如 `ctrl+space`、`alt+f8`），至少需要一个修饰键（`ctrl` / `alt` / `shift` / `windows`），或使用 `F1`-`F24`；大小写与修饰键顺序会自动归一化。
+- 与其他动作冲突、格式无效时拒绝保存并气泡提示；系统层面注册失败会在日志与设置菜单「注册提示」里显示，不影响其他快捷键和桌宠本体。
+
 ## 模型与授权（重要）
 
 本仓库只包含已确认可公开再分发的模型，不再包含 llny / nn / public_motions / Natori / v2 等其他来源的模型。
@@ -130,6 +163,7 @@ dsh-deskpet-bridge/      DSH 会话事件转发插件
 python tests/test_rsrs_watch_dedupe.py
 python test_pet_sync.py -v
 python test_voice_settings.py -v          # 需要 PyQt5，offscreen 即可
+python test_hotkeys.py -v                 # 快捷键配置/注册/菜单/聚焦，需要 PyQt5，offscreen 即可
 python test_skin_switch.py -v             # 需要 PyQt5，offscreen 即可
 python test_model_actions.py --model "Resources/DeepSeekChan/大肥鱼.model3.json"
 python test_model_actions.py --all --quick # 需要 live2d 运行环境

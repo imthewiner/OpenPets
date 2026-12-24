@@ -150,6 +150,15 @@ def run():
         val = widget.model.GetParameterValue(idx)
         check(abs(val - 0.0) < 0.05, "默认体型 Clothes2=%.3f" % val)
 
+        # 选过体型 2 后再切体型 1：实机帧循环 tick 不得把 0.4 覆盖回 0
+        menu = widget.build_control_menu()
+        find_action(menu, "体型", "体型 1").trigger()
+        pump(app, 200)
+        check(widget.controller.is_on("body_1") and not widget.controller.is_on("body_default"),
+              "选过体型 2 后仍能切到体型 1")
+        check(abs(widget.model.GetParameterValue(idx) - 0.4) < 0.05,
+              "体型 1 经帧循环后 Clothes2=%.3f" % widget.model.GetParameterValue(idx))
+
         # 3) 运行期换肤：大肥鱼 -> Mao -> nn -> 大肥鱼
         res = widget.switch_skin("mao")
         check(res.get("ok"), "switch_skin('mao') 返回 ok：%s" % res)

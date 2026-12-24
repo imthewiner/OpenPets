@@ -150,6 +150,30 @@ class BodyRadioTests(unittest.TestCase):
         self.assertFalse(self.ctrl.is_on("body_2"))
         self.assertAlmostEqual(self.model.params["Clothes2"], 0.0, places=3)
 
+    def test_body_1_survives_tick_after_body_2_seen(self):
+        # 复现：选过体型 2 后 state 里留下 body_2=False，切到体型 1 再 tick 被 off=0 覆盖
+        self.ctrl.toggle_switch("body_2")
+        self.ctrl.toggle_switch("body_default")
+        self.ctrl.toggle_switch("body_1")
+        self.assertAlmostEqual(self.model.params["Clothes2"], 0.4, places=3)
+        self.ctrl.tick()
+        self.assertTrue(self.ctrl.is_on("body_1"))
+        self.assertAlmostEqual(self.model.params["Clothes2"], 0.4, places=3)
+
+        # 复位会把所有开关写进 state，之后切体型 1、体型 2、再回体型 1 都要稳住
+        self.ctrl.reset_switches()
+        for sid, value in (("body_1", 0.4), ("body_2", 1.0),
+                           ("body_1", 0.4), ("body_default", 0.0)):
+            self.ctrl.toggle_switch(sid)
+            self.ctrl.tick()
+            self.assertAlmostEqual(self.model.params["Clothes2"], value, places=3,
+                                   msg="%s 在 tick 后参数应保持 %.1f" % (sid, value))
+
+        # stop_all / 动作结束走 reapply_state，同样不能被未选中的 off 覆盖
+        self.ctrl.toggle_switch("body_1")
+        self.ctrl.reapply_state()
+        self.assertAlmostEqual(self.model.params["Clothes2"], 0.4, places=3)
+
 
 class HiddenSkinsTests(unittest.TestCase):
     def setUp(self):

@@ -3,17 +3,30 @@ import os
 import io
 import json
 import math
+import time
 import datetime
 import traceback
 from PyQt5.QtWidgets import (QApplication, QOpenGLWidget, QPushButton, QVBoxLayout, QWidget,
                              QDialog, QTextEdit, QLineEdit, QLabel, QHBoxLayout, QMenu, QAction,
-                             QInputDialog)
+                             QInputDialog, QSystemTrayIcon, QStyle)
 from PyQt5.QtCore import Qt, QCoreApplication, QEvent, QTimer, QPoint, QPointF, QRect, QThread, pyqtSignal
 from PyQt5.QtGui import (QCursor, QFont, QPainter, QPen, QColor, QBrush, QMouseEvent,
-                         QTextLayout, QTextOption)
+                         QTextLayout, QTextOption, QIcon)
 import live2d.v3 as live2d
 import keyboard
 import threading
+
+# ---- 自动更新：以 --openpets-apply-update 启动时，只做"退出后替换 + 重启"，不加载界面 ----
+if "--openpets-apply-update" in sys.argv:
+    try:
+        import updater as _updater
+        raise SystemExit(_updater.apply_from_argv())
+    except SystemExit:
+        raise
+    except Exception as _upd_exc:
+        print("更新替换失败：%s" % _upd_exc)
+        raise SystemExit(1)
+
 try:
     # 本项目中已有的模块，直接导入（与工作目录同级）
     import chart.asr2 as asr2
@@ -24,6 +37,9 @@ except Exception as e:
     raise
 
 import pet_model
+import pet_ai
+import pet_tools
+import deskpet_hotkeys
 try:
     import deskpet_shell
 except Exception as _shell_exc:  # 外壳只加"穿透/自适应"，缺了也照常跑
@@ -37,6 +53,75 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SKIN_DIR = os.path.join(BASE_DIR, "Resources", "DeepSeekChan")
 DEEPSEEK_CHAN_JSON = os.path.join(SKIN_DIR, "大肥鱼.model3.json")
 HIYORI_JSON = os.path.join(BASE_DIR, "Resources", "v3", "Hiyori", "Hiyori.model3.json")
+
+
+def app_icon_path():
+    """应用与托盘图标：优先 Resources/openpets.ico，其次 png。"""
+    for name in ("openpets.ico", "openpets.png"):
+        path = os.path.join(BASE_DIR, "Resources", name)
+        if os.path.exists(path):
+            return path
+    return ""
+
+
+def load_app_icon():
+    path = app_icon_path()
+    if not path:
+        return QIcon()
+    icon = QIcon(path)
+    return icon if not icon.isNull() else QIcon()
+
+
+def _force_foreground_window(hwnd):
+    """Windows：把对话框拉到最前并抢回键盘焦点（全局热键从后台唤起时用）。"""
+    if not sys.platform.startswith("win") or not hwnd:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.AttachThreadInput.argtypes = [
+            wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+        user32.AttachThreadInput.restype = wintypes.BOOL
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        user32.BringWindowToTop.argtypes = [wintypes.HWND]
+        user32.BringWindowToTop.restype = wintypes.BOOL
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindow.restype = wintypes.BOOL
+
+        target = wintypes.HWND(int(hwnd))
+        foreground = user32.GetForegroundWindow()
+        current_tid = kernel32.GetCurrentThreadId()
+        fg_tid = user32.GetWindowThreadProcessId(foreground, None) if foreground else 0
+        target_tid = user32.GetWindowThreadProcessId(target, None)
+        attached = []
+        for tid in (fg_tid, target_tid):
+            if tid and tid != current_tid and tid not in attached:
+                if user32.AttachThreadInput(current_tid, tid, True):
+                    attached.append(tid)
+        try:
+            hwnd_topmost = wintypes.HWND(-1)
+            flags = 0x0001 | 0x0002 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+            user32.SetWindowPos(target, hwnd_topmost, 0, 0, 0, 0, flags)
+            user32.ShowWindow(target, 5)  # SW_SHOW
+            user32.BringWindowToTop(target)
+            return bool(user32.SetForegroundWindow(target))
+        finally:
+            for tid in attached:
+                user32.AttachThreadInput(current_tid, tid, False)
+    except Exception as exc:
+        print("[快捷键] 窗口置前失败（忽略）：%s" % exc)
+        return False
 
 
 def _saved_skin_id():
@@ -308,6 +393,8 @@ class SpeechBubbleWindow(QLabel):
 
 class DialogWindow(QDialog):
     """对话输入窗口"""
+    ai_config_requested = pyqtSignal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("与宠物对话")
@@ -366,7 +453,13 @@ class DialogWindow(QDialog):
         title_label = QLabel("请输入要对宠物说的话:")
         title_label.setStyleSheet("color: white; font-weight: bold;")
         layout.addWidget(title_label)
-        
+
+        # AI 状态提示（当前模式 / 无 AI 固定回复）
+        self.ai_status_label = QLabel("")
+        self.ai_status_label.setStyleSheet("color: rgba(255, 255, 255, 220); font-size: 8.5pt;")
+        self.ai_status_label.setWordWrap(True)
+        layout.addWidget(self.ai_status_label)
+
         # 文本输入框
         self.text_edit = QTextEdit()
         self.text_edit.setStyleSheet("""
@@ -416,13 +509,33 @@ class DialogWindow(QDialog):
             }
         """)
         cancel_button.clicked.connect(self.reject)
-        
+
+        # AI 配置按钮：打开 API Key / Headless 配置菜单
+        ai_button = QPushButton("AI 配置")
+        ai_button.setStyleSheet("""
+            QPushButton {
+                background-color: rgba(70, 130, 220, 210);
+                border: 1px solid rgba(40, 90, 170, 220);
+                border-radius: 5px;
+                padding: 5px;
+                color: white;
+            }
+            QPushButton:hover {
+                background-color: rgba(110, 170, 255, 230);
+            }
+        """)
+        ai_button.clicked.connect(self.ai_config_requested.emit)
+
+        button_layout.addWidget(ai_button)
         button_layout.addWidget(ok_button)
         button_layout.addWidget(cancel_button)
         layout.addLayout(button_layout)
         
         self.setLayout(layout)
         
+    def set_ai_status(self, text):
+        self.ai_status_label.setText(text or "")
+
     def keyPressEvent(self, event):
         """处理键盘事件"""
         # 如果按下回车键且同时按下Ctrl键，则接受对话框
@@ -464,13 +577,32 @@ class VoiceRecognitionThread(QThread):
         except Exception as e:
             self.recognition_error.emit(str(e))
 
+class MemoryCommandThread(QThread):
+    """后台执行「记住… / 想想…」记忆指令，不阻塞 UI。"""
+    reply_ready = pyqtSignal(str)
+
+    def __init__(self, plane, action, content, parent=None):
+        super().__init__(parent)
+        self.plane = plane
+        self.action = action
+        self.content = content
+
+    def run(self):
+        try:
+            reply = pet_ai.execute_memory_command(self.plane, self.action, self.content)
+        except Exception as exc:
+            reply = "记忆指令处理出错：%s" % exc
+        self.reply_ready.emit(reply)
+
+
 class QwenResponseThread(QThread):
-    """Qwen响应处理线程"""
-    response_ready = pyqtSignal(str, str, list)  # 用户输入, Qwen回复, 更新后的历史
+    """对话响应线程：支持 DashScope Qwen 与本地 headless agent。"""
+    response_ready = pyqtSignal(str, str, list)  # 用户输入, 回复, 更新后的历史
     response_error = pyqtSignal(str)       # 错误信息
 
     def __init__(self, api_key, user_text, conversation_history, memory=None,
-                 persona=None, parent=None):
+                 persona=None, parent=None, backend="dashscope",
+                 agent_config=None, agent_session=""):
         super().__init__(parent)
         self.api_key = api_key
         self.user_text = user_text
@@ -479,42 +611,105 @@ class QwenResponseThread(QThread):
         self.memory = memory
         # persona: 固定人设文本；None 表示不带人设（退回纯助手腔）
         self.persona = persona
+        self.backend = backend or "dashscope"
+        self.agent_config = agent_config or {}
+        self.agent_session = agent_session or ""
+
+    def _context_text(self, include_history=False):
+        parts = []
+        if self.persona:
+            parts.append(str(self.persona).strip())
+        if self.memory is not None:
+            try:
+                block = self.memory(self.user_text) or ""
+            except Exception as exc:
+                print("[记忆] 召回失败（本轮不注入）：%s" % exc)
+                block = ""
+            if block.strip():
+                parts.append(block.strip())
+                count = sum(1 for line in block.splitlines() if line[:1].isdigit())
+                print("[记忆] 已注入 %d 条标题线索" % count)
+        if include_history and self.conversation_history:
+            lines = []
+            for item in list(self.conversation_history or [])[-HISTORY_MAX_MESSAGES:]:
+                if not isinstance(item, dict):
+                    continue
+                role = item.get("role")
+                content = str(item.get("content") or "").strip()
+                if not content:
+                    continue
+                if role == "user":
+                    lines.append("用户：%s" % content)
+                elif role == "assistant":
+                    lines.append("桌宠：%s" % content)
+            if lines:
+                parts.append("之前聊过：\n" + "\n".join(lines))
+        return "\n\n".join([p for p in parts if p])
 
     def run(self):
         try:
+            if self.backend == "headless":
+                print("正在调用 headless agent，用户输入: %s" % self.user_text)
+                context = self._context_text(include_history=not self.agent_session)
+                if pet_ai.allowed_tools(self.agent_config):
+                    context = (context + "\n\n" + pet_ai.HEADLESS_TOOL_HINT
+                               if context else pet_ai.HEADLESS_TOOL_HINT)
+                prompt = ("%s\n\n用户：%s" % (context, self.user_text)
+                          if context else self.user_text)
+                try:
+                    result = pet_ai.ask_agent(
+                        self.agent_config, prompt, session=self.agent_session)
+                except Exception as first_exc:
+                    if not self.agent_session:
+                        raise
+                    print("[AI] headless session 续聊失败，改用新会话重试：%s" % first_exc)
+                    context = self._context_text(include_history=True)
+                    if pet_ai.allowed_tools(self.agent_config):
+                        context = (context + "\n\n" + pet_ai.HEADLESS_TOOL_HINT
+                                   if context else pet_ai.HEADLESS_TOOL_HINT)
+                    prompt = ("%s\n\n用户：%s" % (context, self.user_text)
+                              if context else self.user_text)
+                    result = pet_ai.ask_agent(self.agent_config, prompt, session="")
+                reply = result.get("text") or ""
+                session = result.get("session") or ""
+                if session:
+                    self.agent_session = session
+                history = list(self.conversation_history or [])
+                history.append({"role": "user", "content": self.user_text})
+                history.append({"role": "assistant", "content": reply})
+                print("Headless agent 调用成功，回复: %s" % reply)
+                self.response_ready.emit(self.user_text, reply, history)
+                return
+
             print(f"正在调用Qwen API，用户输入: {self.user_text}")
             # 人设与记忆线索合并成一条本轮 system，只发给 API、不写回长期历史
-            system_parts = []
-            if self.persona:
-                system_parts.append(str(self.persona).strip())
-            if self.memory is not None:
-                try:
-                    block = self.memory(self.user_text) or ""
-                except Exception as exc:
-                    print("[记忆] 召回失败（本轮不注入）：%s" % exc)
-                    block = ""
-                if block.strip():
-                    system_parts.append(block.strip())
-                    count = sum(1 for line in block.splitlines() if line[:1].isdigit())
-                    print("[记忆] 已注入 %d 条标题线索" % count)
-            system = "\n\n".join([p for p in system_parts if p]) or None
+            system = self._context_text(include_history=False) or None
+            tools = pet_tools.TOOL_SCHEMAS if pet_ai.ai_tools_enabled() else None
+            if tools:
+                system = (system + "\n\n" + pet_tools.TOOL_PROMPT_HINT
+                          if system else pet_tools.TOOL_PROMPT_HINT)
+            tool_runner = pet_tools.execute_tool if tools else None
 
             # 调用Qwen API（已在 qwen.py 中加超时，不会无限阻塞）
             # max_tokens 压低"作文腔"；chat_with_qwen 不会把 system 塞进 history
             reply, updated_history = qwen.chat_with_qwen(
                 self.api_key, self.user_text, history=list(self.conversation_history or []),
                 system=system, temperature=0.8, max_tokens=220,
+                tools=tools, tool_runner=tool_runner,
+                max_tool_rounds=pet_ai.ai_tool_rounds(),
             )
             print(f"Qwen API调用成功，回复: {reply}")
 
             # 发送信号，包含用户输入、Qwen回复及更新后的对话历史（避免主线程再二次请求）
             self.response_ready.emit(self.user_text, reply, updated_history)
         except Exception as e:
-            error_msg = f"处理Qwen响应时出错: {str(e)}"
+            error_msg = f"处理对话响应时出错: {str(e)}"
             print(error_msg)
             self.response_error.emit(error_msg)
 
 class FullBodyTrackingLive2DWidget(QOpenGLWidget):
+    hotkey_triggered = pyqtSignal(str)  # 全局快捷键线程 → 主线程
+
     def __init__(self, passthrough=True, autofit=True):
         super().__init__()
         self.model = None
@@ -533,26 +728,48 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         self.speech_bubble = None  # 会话气泡窗口
         self._bubble_token = 0     # 气泡代次：旧定时器不许关掉新气泡
         self.control_menu = None   # 右键菜单引用：外部左击时主动关闭
-        self.global_hotkey_thread = None  # 全局快捷键线程
+        self.global_hotkey_thread = None  # 兼容旧属性；快捷键由 keyboard 后台钩子驱动
+        self.hotkey_registry = None       # 全局快捷键注册器（deskpet_hotkeys.HotkeyRegistry）
+        self.hotkey_errors = []           # 最近一次注册/配置错误
+        self.hotkey_triggered.connect(self._on_hotkey_triggered)
         self.dialog_window = None  # 对话窗口引用
         self.voice_thread = None   # 语音识别线程
-        self.qwen_thread = None    # Qwen处理线程
+        self.qwen_thread = None    # 对话处理线程（Qwen / headless agent）
+        self.memory_thread = None  # 记忆指令线程
+        self.agent_session = ""    # headless agent 多轮会话 id
         self.control_plane = None  # 控制面（main() 里装配后回填，菜单/记忆要用）
         self.current_skin_id = None
         self.active_model_path = None
         self.model_registry = None
         self.skin_catalog = None
         self._skin_switching = False
+        self.tray_icon = None      # 系统托盘图标
+        self.tray_menu = None      # 托盘右键菜单
+        self._tray_show_action = None
+        self._tray_hide_action = None
+        self._quitting = False     # 真正退出（托盘退出 / ESC）时为 True
         self.conversation_history = self._load_history()  # 对话历史（跨启动保留最近若干轮）
-        self.api_key = os.getenv("ALIBABA_CLOUD_ACCESS_KEY_ID")  # Qwen API密钥
-        if not self.api_key:
-            print("⚠ 未设置API Key。语音/对话/TTS功能不可用。")
-            print("   请在 .env 文件中设置 ALIBABA_CLOUD_ACCESS_KEY_ID")
-            print("   或前往 https://dashscope.aliyun.com/ 获取Key")
-        elif len(self.api_key) < 20:
-            print("⚠ API Key 格式异常，可能无效。")
+
+        # ---- 性能：自适应帧率 / 空闲降帧 / 定时自动重启 ----
+        self._perf = self._performance_config()
+        self._perf_start = time.monotonic()
+        self._perf_last_cursor = QCursor.pos()
+        self._perf_last_move = time.monotonic()
+        self._perf_fps_current = None
+        self._perf_fullscreen = False
+        self._perf_fullscreen_at = 0.0
+        self._perf_restarting = False
+        self.api_key = pet_ai.resolve_api_key()
+        try:
+            ai_mode = str(pet_ai.load_ai_config().get("mode") or "api_key").strip().lower()
+        except Exception:
+            ai_mode = "api_key"
+        if ai_mode == "headless":
+            print("[AI] 模式=headless（本地 agent CLI）")
+        elif self.api_key:
+            print("[AI] 模式=api_key（DashScope）")
         else:
-            print(f"API密钥已加载: {self.api_key[:8]}...")
+            print("[AI] 未填写 API Key 且未选择 headless：对话将使用固定回复")
         self.initUI()
         
     def initUI(self):
@@ -571,6 +788,9 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
                          else (400, 600))
         self.setGeometry(100, 100, width, height)
         self.setWindowTitle('DeskPet - Full Body Tracking')
+        icon = load_app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
         
         # 显示使用说明
         print("DeskPet - Full Body Tracking")
@@ -581,7 +801,9 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         print("空格键: 随机动作  回车: 随机效果  M: 菜单  E: 切换原生表情")
         print("ESC键: 退出")
         print("F1键: 置顶窗口")
-        print("Ctrl+Shift+Space: 打开会话功能")
+        print("Ctrl+Space: 快速对话（打开窗口并聚焦输入框）；Ctrl+Shift+Space: 切换对话窗口")
+        print("快捷键可在 右键菜单 → 设置 → 快捷键 中修改（配置段 hotkeys）")
+        print("托盘图标: 左键点击显示桌宠；右键菜单可显示/隐藏/退出")
         print("透明处点击穿透: 只有模型身上的像素吃鼠标，其余点穿到下层窗口")
         print("菜单 -> 窗口: 开关点击穿透 / 窗口随体型自适应，或手动适配一次")
 
@@ -634,12 +856,12 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         # 启用自动眨眼
         self.model.SetAutoBlinkEnable(True)
 
-        # 启动定时器更新画面
+        # 启动定时器更新画面（起始帧率取自性能配置，运行中会自适应升降）
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_and_track_full_body)
-        self.timer.start(16)  # 约60 FPS
+        self.timer.start(int(round(1000.0 / max(1, self._perf["fps"]))))  # 默认约 24 FPS
 
-        # 启动全局快捷键监听线程
+        # 按配置注册全局快捷键
         self.start_global_hotkey_listener()
 
         # 窗口外壳：透明像素点击穿透 + 窗口随体型自适应（见 deskpet_shell.py）
@@ -979,7 +1201,143 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             self.shell.autofit.reset()
         print("[外壳] 窗口回默认尺寸")
 
+    def hide_to_tray(self):
+        """隐藏桌宠到系统托盘；进程、控制面、starmem 桥与语音服务继续常驻。"""
+        if self._quitting:
+            return
+        try:
+            self._close_popup_menu()
+        except Exception:
+            pass
+        try:
+            if self.dialog_window is not None and self.dialog_window.isVisible():
+                self.hide_dialog()
+        except Exception as exc:
+            print("[托盘] 关闭对话窗口失败（忽略）：%s" % exc)
+        self.hide_speech_bubble()
+        self.hide()
+        self._update_tray_actions()
+        print("[托盘] 桌宠已隐藏（托盘图标保留；左键点击显示，右键菜单可退出）")
+
+    def show_from_tray(self):
+        """从托盘恢复显示桌宠，并刷新点击穿透外壳。"""
+        if self._quitting:
+            return
+        if self.isMinimized():
+            self.showNormal()
+        else:
+            self.show()
+        self.raise_()
+        if self.shell is not None:
+            try:
+                self.shell.passthrough.reinstall_if_recreated()
+                self.shell.passthrough.refresh_geometry()
+                self.shell.mask.refresh()
+            except Exception as exc:
+                print("[托盘] 恢复外壳失败（忽略）：%s" % exc)
+        self._update_tray_actions()
+        print("[托盘] 桌宠已显示")
+
+    def _on_tray_activated(self, reason):
+        """托盘左键/双击/中键显示桌宠；右键由 QMenu 处理。"""
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick,
+                      QSystemTrayIcon.MiddleClick):
+            self.show_from_tray()
+
+    def _update_tray_actions(self):
+        show_action = getattr(self, "_tray_show_action", None)
+        hide_action = getattr(self, "_tray_hide_action", None)
+        if show_action is None or hide_action is None:
+            return
+        visible = bool(self.isVisible() and not self.isMinimized())
+        show_action.setEnabled(not visible)
+        hide_action.setEnabled(visible)
+
+    def setup_tray(self):
+        """创建系统托盘图标与右键菜单。失败只记日志，不影响桌宠本体。"""
+        if self.tray_icon is not None:
+            return self.tray_icon
+        try:
+            if not QSystemTrayIcon.isSystemTrayAvailable():
+                print("[托盘] 系统托盘不可用，跳过托盘图标")
+                return None
+        except Exception as exc:
+            print("[托盘] 检测系统托盘失败：%s" % exc)
+            return None
+        icon = self.windowIcon()
+        if icon.isNull():
+            icon = load_app_icon()
+        if icon.isNull():
+            try:
+                icon = self.style().standardIcon(QStyle.SP_ComputerIcon)
+            except Exception:
+                icon = QIcon()
+        try:
+            tray = QSystemTrayIcon(icon, self)
+            tray.setToolTip("OpenPets 桌宠（左键点击显示，右键菜单显示/隐藏/退出）")
+            menu = QMenu(self)
+            self._tray_show_action = self._add_action(menu, "显示桌宠", self.show_from_tray)
+            self._tray_hide_action = self._add_action(menu, "隐藏桌宠", self.hide_to_tray)
+            menu.addSeparator()
+            self._add_action(menu, "AI / Headless 配置", self.open_ai_menu)
+            menu.addSeparator()
+            self._add_action(menu, "退出 OpenPets", self.quit_app)
+            menu.aboutToShow.connect(self._update_tray_actions)
+            tray.setContextMenu(menu)
+            tray.activated.connect(self._on_tray_activated)
+            tray.show()
+            self.tray_icon = tray
+            self.tray_menu = menu
+            self._update_tray_actions()
+            print("[托盘] 系统托盘图标已创建（左键显示；右键 显示/隐藏/退出）")
+            return tray
+        except Exception as exc:
+            print("[托盘] 创建托盘图标失败：%s" % exc)
+            return None
+
+    def quit_app(self):
+        """真正退出（托盘菜单 / ESC）：清理外壳和托盘后退出进程。"""
+        if self._quitting:
+            return
+        self._quitting = True
+        print("[托盘] 退出 OpenPets")
+        try:
+            registry = getattr(self, "hotkey_registry", None)
+            if registry is not None:
+                registry.clear()
+        except Exception as exc:
+            print("[快捷键] 退出时注销失败（忽略）：%s" % exc)
+        try:
+            if self.tray_icon is not None:
+                self.tray_icon.hide()
+        except Exception:
+            pass
+        try:
+            self.hide_speech_bubble()
+            if self.dialog_window is not None and self.dialog_window.isVisible():
+                self.hide_dialog()
+        except Exception:
+            pass
+        try:
+            self.close()
+        except Exception as exc:
+            print("[托盘] 关闭窗口失败（忽略）：%s" % exc)
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
     def closeEvent(self, event):
+        # 有托盘时关闭窗口只隐藏到托盘；真正退出走 quit_app / 托盘菜单。
+        tray = getattr(self, "tray_icon", None)
+        if not getattr(self, "_quitting", False) and tray is not None and tray.isVisible():
+            event.ignore()
+            self.hide_to_tray()
+            return
+        if tray is not None:
+            try:
+                tray.hide()
+            except Exception:
+                pass
         if self.shell is not None:
             try:
                 self.shell.stop()
@@ -987,6 +1345,11 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
                 print("[外壳] 卸载失败：%s" % exc)
             self.shell = None
         super().closeEvent(event)
+        if not getattr(self, "_quitting", False):
+            self._quitting = True
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
         
     def resizeGL(self, width, height):
         if self.model:
@@ -1004,8 +1367,125 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             except Exception as e:
                 print("[渲染] Live2D 绘制异常：%s" % e)
 
+    # ------------------------------------------------------ 性能：帧率 / 节流 / 自动重启
+    PERFORMANCE_DEFAULTS = {
+        "fps": 24,            # 正常帧率（原来是 60，太吃 CPU）
+        "idle_fps": 15,       # 鼠标静止时的帧率（呼吸/眨眼还看得见）
+        "fullscreen_fps": 8,  # 前台有全屏程序（游戏/视频/演示）时的帧率
+        "idle_seconds": 15,   # 鼠标静止多少秒算空闲
+        "restart_hours": 6,   # 连续运行多少小时自动重启释放内存，0 = 关闭
+    }
+
+    def _performance_config(self):
+        cfg = dict(self.PERFORMANCE_DEFAULTS)
+        try:
+            import deskpet_settings
+            raw = deskpet_settings.section("performance") or {}
+            for key, default in self.PERFORMANCE_DEFAULTS.items():
+                if key not in raw:
+                    continue
+                try:
+                    cfg[key] = int(float(raw[key]))
+                except (TypeError, ValueError):
+                    print("[性能] 配置项 %s=%r 无效，改用默认 %r" % (key, raw[key], default))
+        except Exception as exc:
+            print("[性能] 读取性能配置失败（用默认值）：%s" % exc)
+        cfg["fps"] = max(5, min(60, cfg["fps"]))
+        cfg["idle_fps"] = max(1, min(cfg["fps"], cfg["idle_fps"]))
+        cfg["fullscreen_fps"] = max(1, min(cfg["fps"], cfg["fullscreen_fps"]))
+        cfg["idle_seconds"] = max(1, cfg["idle_seconds"])
+        cfg["restart_hours"] = max(0, cfg["restart_hours"])
+        print("[性能] 正常 %d FPS / 空闲 %d FPS / 全屏 %d FPS，每 %d 小时自动重启%s"
+              % (cfg["fps"], cfg["idle_fps"], cfg["fullscreen_fps"], cfg["restart_hours"],
+                 "" if cfg["restart_hours"] else "（已关闭）"))
+        return cfg
+
+    def _foreground_is_fullscreen(self):
+        """前台窗口是否占满整块屏幕（游戏/全屏视频）。结果缓存 2 秒，避免每帧查询。"""
+        now = time.monotonic()
+        if now - self._perf_fullscreen_at < 2.0:
+            return self._perf_fullscreen
+        self._perf_fullscreen_at = now
+        full = False
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetForegroundWindow()
+            if hwnd and hwnd != int(self.winId()):
+
+                class _MONITORINFO(ctypes.Structure):
+                    _fields_ = [("cbSize", wintypes.DWORD),
+                                ("rcMonitor", wintypes.RECT),
+                                ("rcWork", wintypes.RECT),
+                                ("dwFlags", wintypes.DWORD)]
+
+                rect = wintypes.RECT()
+                if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                    mon = user32.MonitorFromWindow(hwnd, 2)  # MONITOR_DEFAULTTONEAREST
+                    info = _MONITORINFO()
+                    info.cbSize = ctypes.sizeof(_MONITORINFO)
+                    if mon and user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+                        m = info.rcMonitor
+                        full = (rect.left <= m.left and rect.top <= m.top
+                                and rect.right >= m.right and rect.bottom >= m.bottom)
+        except Exception:
+            full = False
+        self._perf_fullscreen = full
+        return full
+
+    def _performance_tick(self):
+        """每帧调用：按鼠标是否在动、前台是否全屏，动态调整定时器间隔。"""
+        now = time.monotonic()
+        pos = QCursor.pos()
+        if pos != self._perf_last_cursor:
+            self._perf_last_cursor = pos
+            self._perf_last_move = now
+
+        if self._foreground_is_fullscreen():
+            target = self._perf["fullscreen_fps"]
+        elif now - self._perf_last_move >= self._perf["idle_seconds"]:
+            target = self._perf["idle_fps"]
+        else:
+            target = self._perf["fps"]
+
+        if target != self._perf_fps_current:
+            self._perf_fps_current = target
+            self.timer.setInterval(int(round(1000.0 / target)))
+
+        hours = self._perf.get("restart_hours", 0)
+        if hours and not self._perf_restarting and (now - self._perf_start) >= hours * 3600.0:
+            self._auto_restart()
+
+    def _auto_restart(self):
+        """连续运行到达设定时长后重启自身，清掉累积的提交内存。"""
+        if self._perf_restarting:
+            return
+        self._perf_restarting = True
+        print("[性能] 已连续运行 %.1f 小时，自动重启释放内存"
+              % ((time.monotonic() - self._perf_start) / 3600.0))
+        try:
+            import subprocess
+            flags = 0
+            if os.name == "nt":
+                flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen([sys.executable] + list(sys.argv[1:]),
+                             close_fds=True, creationflags=flags)
+        except Exception as exc:
+            print("[性能] 自动重启失败：%s" % exc)
+            self._perf_restarting = False
+            return
+        QTimer.singleShot(3000, lambda: os._exit(0))  # 兜底：quit 卡住也一定退出
+        QCoreApplication.quit()
+
     def update_and_track_full_body(self):
         """更新画面并跟踪全身姿态"""
+        # 自适应帧率：鼠标静止降低帧率，前台全屏程序时降到最低
+        try:
+            self._performance_tick()
+        except Exception as exc:
+            print("[性能] 帧率调节异常：%s" % exc)
+
         # 获取全局鼠标位置
         cursor_pos = QCursor.pos()
         
@@ -1211,12 +1691,17 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         settings_menu = menu.addMenu("设置")
         self._build_settings_menu(settings_menu)
 
+        # AI 配置放一级菜单，避免必须展开 设置 才看到 API Key / Headless
+        ai_menu = menu.addMenu("AI / Headless 配置")
+        self._build_ai_menu(ai_menu)
+
         # 同步：账号 + P2P 配对（把同一份记忆/人格带到另一台设备）
         sync_menu = menu.addMenu("同步")
         self._build_sync_menu(sync_menu)
 
         menu.addSeparator()
         self._add_action(menu, "对话", self.show_dialog)
+        self._add_action(menu, "隐藏到托盘", self.hide_to_tray)
         self._add_action(menu, "模型信息（控制台打印）", self.show_model_info)
         return menu
 
@@ -1293,6 +1778,191 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             return "未运行：%s" % (state.get("last_error") or "未启动")
         return "已关闭"
 
+    # -- 设置：AI 对话（API Key / Headless） ---------------------------
+    def _ai_config(self):
+        try:
+            return pet_ai.load_ai_config()
+        except Exception as exc:
+            print("[AI] 读取配置失败：%s" % exc)
+            return dict(pet_ai.DEFAULT_AI_CONFIG)
+
+    def _headless_config(self):
+        try:
+            return pet_ai.load_headless_config()
+        except Exception as exc:
+            print("[AI] 读取 headless 配置失败：%s" % exc)
+            return dict(pet_ai.DEFAULT_HEADLESS_CONFIG)
+
+    def _save_ai_options(self, values):
+        try:
+            import deskpet_settings
+            deskpet_settings.save_section("ai", values)
+            return True
+        except Exception as exc:
+            print("[AI] 配置保存失败：%s" % exc)
+            self.show_speech_bubble_segmented("AI 配置保存失败：%s" % exc)
+            return False
+
+    def _save_headless_options(self, values):
+        try:
+            import deskpet_settings
+            deskpet_settings.save_section("headless", values)
+            return True
+        except Exception as exc:
+            print("[AI] headless 配置保存失败：%s" % exc)
+            self.show_speech_bubble_segmented("Headless 配置保存失败：%s" % exc)
+            return False
+
+    def _set_ai_mode(self, mode):
+        if not self._save_ai_options({"mode": mode}):
+            return
+        self.api_key = pet_ai.resolve_api_key(self._ai_config())
+        if mode == "headless":
+            ok, detail = pet_ai.headless_ready(self._headless_config())
+            msg = ("AI 模式：Headless（%s）" % ("可用" if ok else "未就绪，将用固定回复：%s" % detail))
+        else:
+            msg = "AI 模式：API Key（%s）" % ("已填写" if self.api_key else "未填写，将用固定回复")
+        print("[AI] " + msg)
+        self.show_speech_bubble_segmented(msg)
+
+    def _prompt_ai_api_key(self):
+        cfg = self._ai_config()
+        current = str(cfg.get("api_key") or "")
+        text, ok = QInputDialog.getText(
+            self, "AI 配置",
+            "填写 DashScope API Key（留空清除；也可写在 .env 的 ALIBABA_CLOUD_ACCESS_KEY_ID）：",
+            echo=QLineEdit.Password, text=current)
+        if not ok:
+            return
+        value = str(text or "").strip()
+        if not self._save_ai_options({"api_key": value}):
+            return
+        self.api_key = pet_ai.resolve_api_key(self._ai_config())
+        msg = "API Key 已保存" if value else "API Key 已清除"
+        print("[AI] " + msg)
+        self.show_speech_bubble_segmented(msg)
+
+    def _prompt_headless_value(self, title, hint, key, current):
+        text, ok = QInputDialog.getText(
+            self, title, hint, text=str(current or ""))
+        if not ok:
+            return
+        value = str(text or "").strip()
+        if key == "timeout_secs":
+            try:
+                value = max(10, int(float(value or "120")))
+            except Exception:
+                self.show_speech_bubble_segmented("超时秒数需要是数字，例如 120")
+                return
+        if not self._save_headless_options({key: value}):
+            return
+        print("[AI] headless.%s 已更新" % key)
+        self.show_speech_bubble_segmented("Headless 配置已保存：%s" % title)
+
+    def _set_headless_kind(self, kind):
+        if not self._save_headless_options({"kind": kind}):
+            return
+        print("[AI] headless.kind=%s" % kind)
+        self.show_speech_bubble_segmented("Headless Agent 类型：%s" % kind)
+
+    def _show_headless_status(self):
+        result = pet_ai.probe_headless(self._headless_config())
+        print("[AI] headless probe: %s" % result)
+        if result.get("ok"):
+            detail = result.get("version") or result.get("bin") or ""
+            msg = "Headless 可用：%s %s" % (result.get("kind"), detail)
+        else:
+            msg = "Headless 未就绪：%s" % (result.get("message") or "未知原因")
+        self.show_speech_bubble_segmented(msg[:180])
+
+    def _build_ai_menu(self, sub):
+        ai_cfg = self._ai_config()
+        headless_cfg = self._headless_config()
+        mode = str(ai_cfg.get("mode") or "api_key").strip().lower()
+        key = pet_ai.resolve_api_key(ai_cfg)
+        self._add_action(sub, "API Key（百炼）", lambda: self._set_ai_mode("api_key"),
+                         checkable=True, checked=(mode == "api_key"))
+        self._add_action(sub, "Headless Agent（本地）", lambda: self._set_ai_mode("headless"),
+                         checkable=True, checked=(mode == "headless"))
+        self._add_action(sub, "填写 API Key…", self._prompt_ai_api_key)
+        sub.addSeparator()
+
+        head = sub.addMenu("Headless 设置")
+        kind = str(headless_cfg.get("kind") or "opencode").strip().lower()
+        kind_menu = head.addMenu("Agent 类型")
+        for value, label in (("opencode", "opencode"), ("qoder", "Qoder CLI"),
+                             ("custom", "自定义 CLI")):
+            self._add_action(kind_menu, label,
+                             lambda k=value: self._set_headless_kind(k),
+                             checkable=True, checked=(kind == value))
+        self._add_action(
+            head, "可执行文件…",
+            lambda: self._prompt_headless_value(
+                "Headless 可执行文件",
+                "填 opencode / qodercli / 自定义 CLI 的完整路径；留空自动探测：",
+                "bin", headless_cfg.get("bin") or ""))
+        self._add_action(
+            head, "模型…",
+            lambda: self._prompt_headless_value(
+                "Headless 模型",
+                "opencode 填 provider/model；Qoder 填 auto/efficient 等档位；留空用默认：",
+                "model", headless_cfg.get("model") or ""))
+        self._add_action(
+            head, "Agent 名称…",
+            lambda: self._prompt_headless_value(
+                "opencode Agent",
+                "opencode --agent 名称（留空用默认）：",
+                "agent", headless_cfg.get("agent") or ""))
+        self._add_action(
+            head, "超时秒数…",
+            lambda: self._prompt_headless_value(
+                "Headless 超时",
+                "每次调用的超时秒数，默认 120：",
+                "timeout_secs", str(headless_cfg.get("timeout_secs") or 120)))
+        self._add_action(head, "检测 Headless 状态", self._show_headless_status)
+
+        if mode == "headless":
+            ok, detail = pet_ai.headless_ready(headless_cfg)
+            status_text = "状态：%s" % ("可用" if ok else "未就绪（%s）" % detail)
+        elif mode == "auto":
+            status_text = "状态：自动（Key %s / Headless）" % ("有" if key else "无")
+        else:
+            status_text = "状态：API Key %s" % ("已填写" if key else "未填写（固定回复）")
+        label = sub.addAction(status_text)
+        label.setEnabled(False)
+
+    def _ai_status_text(self):
+        """对话窗口里显示当前 AI 配置，让用户一眼知道去哪里配 Headless。"""
+        try:
+            backend = pet_ai.resolve_backend()
+        except Exception as exc:
+            return "AI：配置读取失败（%s）" % exc
+        kind = backend.get("kind")
+        if kind == "headless":
+            cfg = backend.get("config") or {}
+            return "AI：Headless 模式 · %s（点「AI 配置」可修改）" % (
+                cfg.get("kind") or "opencode")
+        if kind == "dashscope":
+            return "AI：API Key 模式 · 已配置（点「AI 配置」可切换）"
+        reason = backend.get("reason") or "未配置"
+        return "AI：固定回复（%s；点「AI 配置」填写 Key 或选 Headless）" % reason
+
+    def open_ai_menu(self):
+        """从对话窗口/托盘直接弹出 AI 配置菜单。"""
+        menu = QMenu(self)
+        self._build_ai_menu(menu)
+        self._ai_menu_ref = menu
+        try:
+            menu.exec_(QCursor.pos())
+        finally:
+            self._ai_menu_ref = None
+            dialog = getattr(self, "dialog_window", None)
+            if dialog is not None and dialog.isVisible():
+                try:
+                    dialog.set_ai_status(self._ai_status_text())
+                except Exception:
+                    pass
+
     def _build_settings_menu(self, sub):
         try:
             import deskpet_settings
@@ -1318,6 +1988,10 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         label.setEnabled(False)
         self._add_action(sub, "打开记忆目录", lambda: self._open_memory_dir(cfg))
 
+        # AI 对话：API Key / Headless 两种模式
+        sub.addSeparator()
+        self._build_ai_menu(sub.addMenu("AI 对话"))
+
         # 语音：识别与播放各一组开关 + 模型/音色等细项
         sub.addSeparator()
         self._build_voice_menu(sub.addMenu("语音"))
@@ -1325,6 +1999,10 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         # 皮肤显示：勾选要在右键皮肤菜单与 /skin 列表里显示的皮肤
         sub.addSeparator()
         self._build_skin_visibility_menu(sub.addMenu("皮肤显示"))
+
+        # 全局快捷键：设置里逐项查看/修改组合键
+        sub.addSeparator()
+        self._build_hotkeys_menu(sub.addMenu("快捷键"))
 
     def _save_memory_option(self, key, value):
         try:
@@ -1938,16 +2616,16 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
     def hide_buttons(self):
         pass
 
-    def show_dialog(self):
+    def show_dialog(self, toggle=True):
+        """显示对话输入框；toggle=False 时已打开只聚焦输入框，不关闭。"""
         print("显示对话输入框")
-        """显示对话输入框"""
         # 确保在主线程中执行GUI操作
         if not self.model:
             return
-            
+
         # 使用QTimer确保在主线程中执行GUI操作
-        QTimer.singleShot(0, self._show_dialog_ui)
-        
+        QTimer.singleShot(0, lambda: self._show_dialog_ui(toggle=bool(toggle)))
+
     def hide_dialog(self):
         """隐藏对话输入框"""
         self._stop_voice_recognition()
@@ -1964,53 +2642,58 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             except Exception as exc:
                 print("[语音] 取消录音失败：%s" % exc)
         
-    def _show_dialog_ui(self):
-        """在主线程中显示对话框UI"""
-        # 如果对话框已经打开，则隐藏它
-        if self.dialog_window and self.dialog_window.isVisible():
-            self.hide_dialog()
+    def _focus_dialog_window(self, dialog):
+        """把对话窗口置前，并把键盘焦点放到输入框。"""
+        if dialog is None:
             return
-            
+        try:
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
+            dialog.setFocusPolicy(Qt.StrongFocus)
+            dialog.setFocus(Qt.ActiveWindowFocusReason)
+            if hasattr(dialog, "text_edit"):
+                dialog.text_edit.setFocusPolicy(Qt.StrongFocus)
+                dialog.text_edit.setFocus(Qt.ActiveWindowFocusReason)
+            dialog.setWindowState(
+                (dialog.windowState() & ~Qt.WindowMinimized) | Qt.WindowActive)
+            if hasattr(dialog, "ensure_focus"):
+                dialog.ensure_focus()
+            if hasattr(dialog, "text_edit"):
+                dialog.text_edit.setFocus(Qt.ActiveWindowFocusReason)
+        except Exception as exc:
+            print("[对话] 聚焦输入框失败（忽略）：%s" % exc)
+        try:
+            if sys.platform.startswith("win"):
+                _force_foreground_window(dialog.winId())
+        except Exception as exc:
+            print("[对话] 置前窗口失败（忽略）：%s" % exc)
+
+    def _show_dialog_ui(self, toggle=True):
+        """在主线程中显示对话框UI；toggle=False 时已打开只聚焦不关闭。"""
+        if self.dialog_window and self.dialog_window.isVisible():
+            if toggle:
+                self.hide_dialog()
+            else:
+                self._focus_dialog_window(self.dialog_window)
+            return
+
         # 创建新的对话框
         self.dialog_window = DialogWindow(self)
-        
-        # 显示对话框并确保它处于active状态
-        self.dialog_window.show()
-        self.dialog_window.raise_()
-        self.dialog_window.activateWindow()
-        # 设置焦点策略确保窗口能接收键盘输入
-        self.dialog_window.setFocusPolicy(Qt.StrongFocus)
-        self.dialog_window.setFocus()
-        self.dialog_window.text_edit.setFocus()
-        # 确保窗口在最前端
-        self.dialog_window.setWindowState(self.dialog_window.windowState() & ~Qt.WindowMinimized | Qt.WindowActive)
-        
-        # 进一步确保窗口置顶和焦点
-        self.dialog_window.showNormal()
-        self.dialog_window.raise_()
-        self.dialog_window.activateWindow()
+
+        # 连接信号：AI 配置按钮 + 当前 AI 状态提示
+        try:
+            self.dialog_window.set_ai_status(self._ai_status_text())
+        except Exception as exc:
+            print("[AI] 刷新对话窗口状态失败：%s" % exc)
+        self.dialog_window.ai_config_requested.connect(self.open_ai_menu)
+        self.dialog_window.finished.connect(self._on_dialog_finished)
+
+        # 显示并聚焦输入框
+        self._focus_dialog_window(self.dialog_window)
 
         # 启动语音识别
         self.start_voice_recognition()
-        
-        # 使用Windows API进一步确保窗口置顶（如果在Windows上运行）
-        try:
-            if sys.platform.startswith('win'):
-                import ctypes
-                # 获取窗口句柄
-                hwnd = self.dialog_window.winId()
-                # 设置窗口置顶
-                ctypes.windll.user32.SetWindowPos(
-                    int(hwnd), 
-                    0,  # HWND_TOPMOST
-                    0, 0, 0, 0,
-                    0x0001 | 0x0002 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
-                )
-        except:
-            pass  # 如果失败则忽略
-        
-        # 连接信号
-        self.dialog_window.finished.connect(self._on_dialog_finished)
         
     def start_voice_recognition(self):
         """启动语音识别（设置里关掉、或 Key 缺失时只留手动输入，不去抢麦克风）。"""
@@ -2062,19 +2745,73 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             self.dialog_window.text_edit.setPlaceholderText(hint)
             
     def process_dialog_text(self, text):
-        """处理对话文本"""
+        """处理对话文本：记忆指令优先，其次按配置选择 API Key / Headless / 固定兜底。"""
         if not text:
             return
-            
-        # 在后台线程中处理Qwen对话；开着星核记忆时把召回函数一起带进去（在子线程里查，不卡 UI）
-        self.qwen_thread = QwenResponseThread(
-            self.api_key, text, self.conversation_history,
-            memory=self.memory_context_provider(),
-            persona=PERSONA_PROMPT,
-        )
+        text = str(text).strip()
+        if not text:
+            return
+
+        # 「记住… / 想想…」：不依赖 AI，直接操作星核记忆，没配 AI 时也能用
+        command = pet_ai.parse_memory_command(text)
+        if command is not None:
+            action, content = command
+            plane = getattr(self, "control_plane", None)
+            self.memory_thread = MemoryCommandThread(plane, action, content)
+            self.memory_thread.reply_ready.connect(self.on_memory_command_reply)
+            self.memory_thread.start()
+            return
+
+        backend = pet_ai.resolve_backend()
+        kind = backend.get("kind")
+        # 兼容旧测试/外部脚本直接注入 widget.api_key 的用法
+        if (kind == "fallback" and backend.get("mode") == "api_key"
+                and getattr(self, "api_key", "")):
+            backend = {"kind": "dashscope", "mode": "api_key",
+                       "api_key": self.api_key}
+            kind = "dashscope"
+        if kind == "fallback":
+            msg = pet_ai.pick_fallback_reply()
+            print("[对话] AI 不可用（%s）：%s" % (backend.get("reason") or "未配置", msg))
+            self.show_speech_bubble_segmented(msg)
+            self.play_tts_in_thread(msg)
+            return
+
+        # 在后台线程中处理对话；开着星核记忆时把召回函数一起带进去（在子线程里查，不卡 UI）
+        if kind == "headless":
+            self.qwen_thread = QwenResponseThread(
+                "", text, self.conversation_history,
+                memory=self.memory_context_provider(),
+                persona=PERSONA_PROMPT,
+                backend="headless",
+                agent_config=backend.get("config") or {},
+                agent_session=getattr(self, "agent_session", ""),
+            )
+        else:
+            self.api_key = backend.get("api_key") or self.api_key
+            self.qwen_thread = QwenResponseThread(
+                backend.get("api_key") or "", text, self.conversation_history,
+                memory=self.memory_context_provider(),
+                persona=PERSONA_PROMPT,
+                backend="dashscope",
+            )
         self.qwen_thread.response_ready.connect(self.on_qwen_response_ready)
         self.qwen_thread.response_error.connect(self.on_qwen_response_error)
         self.qwen_thread.start()
+
+    def on_memory_command_reply(self, reply):
+        """显示「记住… / 想想…」的结果，不写入对话历史。"""
+        reply = (reply or "").strip()
+        if not reply:
+            return
+        print("[记忆指令] " + reply)
+        self.show_speech_bubble_segmented(reply)
+        self.play_tts_in_thread(reply)
+        if self.model:
+            try:
+                self.model.SetRandomExpression()
+            except Exception as e:
+                print("[表情] SetRandomExpression 失败：%s" % e)
 
     def memory_context_provider(self):
         """返回「问题 -> system 文本」；星核记忆没开就返回 None（等于完全不走记忆）。"""
@@ -2087,9 +2824,14 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         return plane.memory_recall
     
     def on_qwen_response_ready(self, user_text, reply, history):
-        """Qwen响应准备好的回调"""
-        # 直接使用子线程已返回的更新后对话历史，不再二次请求 Qwen（避免重复阻塞请求）
+        """对话响应准备好的回调"""
+        # 直接使用子线程已返回的更新后对话历史，不再二次请求（避免重复阻塞请求）
         self.conversation_history = history or self.conversation_history
+        thread = getattr(self, "qwen_thread", None)
+        if getattr(thread, "backend", "") == "headless":
+            session = getattr(thread, "agent_session", "") or ""
+            if session:
+                self.agent_session = session
         self._save_history(self.conversation_history)
 
         # 压成桌宠该说的长度（模型偶尔还是会写小作文），再整段一次显示
@@ -2128,6 +2870,8 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         try:
             with open(chat_history_path(), encoding="utf-8") as f:
                 data = json.load(f)
+            if isinstance(data, dict):
+                self.agent_session = str(data.get("agent_session") or "").strip()
             messages = [m for m in (data.get("messages") or [])
                         if isinstance(m, dict) and m.get("role") in ("user", "assistant")
                         and isinstance(m.get("content"), str)]
@@ -2150,7 +2894,9 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
                 os.makedirs(parent, exist_ok=True)
             tmp = path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"messages": messages}, f, ensure_ascii=False)
+                json.dump({"messages": messages,
+                           "agent_session": getattr(self, "agent_session", "") or ""},
+                          f, ensure_ascii=False)
             os.replace(tmp, path)
         except Exception as exc:
             print("[会话] 历史保存失败（忽略）：%s" % exc)
@@ -2249,15 +2995,178 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             self.speech_bubble = None
             
     def start_global_hotkey_listener(self):
-        """启动全局快捷键监听"""
-        def hotkey_callback():
-            # 在主线程中执行show_dialog方法
-            self.show_dialog()
-            
-        # 在单独的线程中监听快捷键
-        self.global_hotkey_thread = threading.Thread(target=self._listen_hotkey, args=(hotkey_callback,), daemon=True)
-        self.global_hotkey_thread.start()
-        
+        """按配置注册全局快捷键（keyboard 库自带后台监听线程）。"""
+        self._apply_hotkeys()
+
+    def _hotkey_config(self):
+        """读取 hotkeys 配置段（三层合并）。"""
+        try:
+            import deskpet_settings
+            return deskpet_settings.section("hotkeys")
+        except Exception as exc:
+            print("[快捷键] 读取配置失败：%s" % exc)
+            cfg = {"enabled": True}
+            cfg.update(deskpet_hotkeys.DEFAULTS)
+            return cfg
+
+    def _build_hotkeys_menu(self, sub):
+        cfg = self._hotkey_config()
+        enabled = bool(cfg.get("enabled", True))
+        hint = sub.addAction("点一项修改；留空清除（如 ctrl+space）")
+        hint.setEnabled(False)
+        self._add_action(sub, "启用全局快捷键",
+                         lambda: self._set_hotkeys_enabled(not enabled),
+                         checkable=True, checked=enabled)
+        sub.addSeparator()
+        for action, label, _default in deskpet_hotkeys.ACTIONS:
+            raw = cfg.get(action, deskpet_hotkeys.DEFAULTS.get(action, ""))
+            try:
+                combo = deskpet_hotkeys.normalize_hotkey(raw)
+            except ValueError:
+                combo = str(raw or "").strip()
+            self._add_action(
+                sub, "%s：%s" % (label, combo or "未设置"),
+                lambda a=action: self._prompt_hotkey(a))
+        sub.addSeparator()
+        self._add_action(sub, "恢复默认快捷键", self._reset_hotkeys)
+        errors = getattr(self, "hotkey_errors", None) or []
+        if errors:
+            note = sub.addAction("注册提示：%s" % errors[0])
+            note.setEnabled(False)
+            if len(errors) > 1:
+                more = sub.addAction("另有 %d 条提示（见日志）" % (len(errors) - 1))
+                more.setEnabled(False)
+
+    def _save_hotkey_options(self, values):
+        try:
+            import deskpet_settings
+            deskpet_settings.save_section("hotkeys", values)
+            return True
+        except Exception as exc:
+            print("[快捷键] 配置保存失败：%s" % exc)
+            self.show_speech_bubble_segmented("快捷键保存失败：%s" % exc)
+            return False
+
+    def _apply_hotkeys(self):
+        """按当前配置重建全部全局快捷键注册。"""
+        registry = getattr(self, "hotkey_registry", None)
+        if registry is None:
+            registry = deskpet_hotkeys.HotkeyRegistry(keyboard)
+            self.hotkey_registry = registry
+        cfg = self._hotkey_config()
+        self.hotkey_errors = []
+        if not bool(cfg.get("enabled", True)):
+            registry.clear()
+            print("[快捷键] 已在设置中关闭")
+            return []
+        bindings, errors = deskpet_hotkeys.resolve_bindings(cfg)
+        errors = list(errors)
+        try:
+            errors.extend(registry.apply(
+                bindings, lambda action: self.hotkey_triggered.emit(action)))
+        except Exception as exc:
+            errors.append("快捷键注册异常：%s" % exc)
+        self.hotkey_errors = errors
+        for msg in errors:
+            print("[快捷键] %s" % msg)
+        if not bindings and not errors:
+            print("[快捷键] 没有绑定任何快捷键")
+        return errors
+
+    def _hotkey_notice(self, text, errors=None):
+        message = text
+        if errors:
+            message += "\n%d 项未生效：%s" % (len(errors), errors[0])
+        self.show_speech_bubble_segmented(message)
+
+    def _set_hotkeys_enabled(self, on):
+        if not self._save_hotkey_options({"enabled": bool(on)}):
+            return
+        errors = self._apply_hotkeys()
+        self._hotkey_notice("全局快捷键已%s" % ("开启" if on else "关闭"), errors)
+
+    def _set_hotkey(self, action, combo):
+        """校验并保存单个动作的快捷键，然后立即重注册。"""
+        label = deskpet_hotkeys.ACTION_LABELS.get(action, action)
+        try:
+            normalized = deskpet_hotkeys.normalize_hotkey(combo)
+        except ValueError as exc:
+            self.show_speech_bubble_segmented("快捷键无效：%s" % exc)
+            return False
+        if normalized:
+            cfg = self._hotkey_config()
+            for other in deskpet_hotkeys.ACTION_ORDER:
+                if other == action:
+                    continue
+                try:
+                    other_combo = deskpet_hotkeys.normalize_hotkey(
+                        cfg.get(other, deskpet_hotkeys.DEFAULTS.get(other, "")))
+                except ValueError:
+                    continue
+                if other_combo == normalized:
+                    self.show_speech_bubble_segmented(
+                        "与「%s」冲突：%s" % (
+                            deskpet_hotkeys.ACTION_LABELS.get(other, other), normalized))
+                    return False
+        if not self._save_hotkey_options({action: normalized}):
+            return False
+        errors = self._apply_hotkeys()
+        if normalized:
+            self._hotkey_notice("%s：%s" % (label, normalized), errors)
+        else:
+            self._hotkey_notice("已清除快捷键：%s" % label, errors)
+        return True
+
+    def _prompt_hotkey(self, action):
+        cfg = self._hotkey_config()
+        label = deskpet_hotkeys.ACTION_LABELS.get(action, action)
+        current = cfg.get(action, deskpet_hotkeys.DEFAULTS.get(action, ""))
+        text, ok = QInputDialog.getText(
+            self, "快捷键 - %s" % label,
+            "输入组合键（如 ctrl+space；留空清除）：",
+            text=str(current or ""))
+        if not ok:
+            return
+        self._set_hotkey(action, text)
+
+    def _reset_hotkeys(self):
+        values = {"enabled": True}
+        values.update(deskpet_hotkeys.DEFAULTS)
+        if not self._save_hotkey_options(values):
+            return
+        errors = self._apply_hotkeys()
+        self._hotkey_notice("已恢复默认快捷键", errors)
+
+    def _on_hotkey_triggered(self, action):
+        """全局快捷键回调切回主线程后的分发。"""
+        print("[快捷键] 触发：%s" % deskpet_hotkeys.ACTION_LABELS.get(action, action))
+        try:
+            if action == "open_chat":
+                self.show_dialog(toggle=False)
+            elif action == "toggle_chat":
+                self.show_dialog()
+            elif action == "open_menu":
+                self.open_control_menu()
+            elif action in ("random_motion", "random_effect", "stop_action"):
+                controller = getattr(self, "controller", None)
+                if controller is None:
+                    return
+                if action == "random_motion":
+                    controller.random_motion()
+                elif action == "random_effect":
+                    controller.random_effect()
+                else:
+                    controller.stop_all()
+            elif action == "toggle_pet":
+                if self.isVisible() and not self.isMinimized():
+                    self.hide_to_tray()
+                else:
+                    self.show_from_tray()
+            elif action == "toggle_passthrough":
+                self.toggle_passthrough()
+        except Exception as exc:
+            print("[快捷键] 执行 %s 失败：%s" % (action, exc))
+
     def _on_dialog_finished(self, result):
         print(f"对话框关闭，结果: {result}")
         """对话框关闭后的处理"""
@@ -2275,21 +3184,6 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         self.hide_buttons()
         self.dialog_window = None
         
-    def _listen_hotkey(self, callback):
-        """监听全局快捷键"""
-        try:
-            # 注册全局快捷键 Ctrl+Shift+Space
-            keyboard.add_hotkey('ctrl+shift+space', callback)
-        except Exception as e:
-            print("[快捷键] 注册失败：%s（需管理员权限）" % e)
-            return
-
-        # 保持线程运行；加保护避免 keyboard 库异常悄然结束监听线程
-        try:
-            keyboard.wait()
-        except Exception as e:
-            print("[快捷键] 监听异常：%s" % e)
-            
     def moveEvent(self, event):
         """窗口移动时气泡跟随（保持上方居中/自动翻到下方）。"""
         super().moveEvent(event)
@@ -2361,7 +3255,7 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Escape:
-            self.close()
+            self.quit_app()
         elif event.key() == Qt.Key_F1:
             # F1键重新设置窗口为最前端
             self.setWindowFlags(
@@ -2422,6 +3316,16 @@ def main():
         passthrough="--no-passthrough" not in sys.argv,
         autofit="--no-autofit" not in sys.argv)
     widget.show()
+
+    # 系统托盘图标：左键显示；右键菜单显示/隐藏/退出
+    try:
+        tray = widget.setup_tray()
+    except Exception as exc:
+        tray = None
+        print("[托盘] 初始化失败（不影响桌宠）：%s" % exc)
+    if tray is not None:
+        # 关闭/隐藏主窗口不退出进程，常驻托盘；真正退出走托盘菜单或 ESC。
+        app.setQuitOnLastWindowClosed(False)
 
     # 统一 TTS 服务（dashscope→edge-tts→SAPI 兜底 + 队列/缓存/口型）；控制面 speak 走这里
     widget.voice = None
@@ -2491,6 +3395,14 @@ def main():
     sys.exit(app.exec_())
 
 if __name__ == '__main__':
+    # ---- 自动更新：后台检查，有新版本就下载；退出时如有补丁则替换后自动重启 ----
+    try:
+        import atexit
+        import updater as _updater
+        _updater.start_background_check()
+        atexit.register(_updater.install_pending_on_exit)
+    except Exception as _upd_exc:
+        print("[updater] 初始化跳过：%s" % _upd_exc)
     setup_logging()
     try:
         main()

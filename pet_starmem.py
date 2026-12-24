@@ -29,6 +29,7 @@ BRIDGE_PATH = os.path.join(BASE_DIR, "pet_starmem_bridge.mjs")
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 CALL_TIMEOUT = 8.0          # 单条命令上限；库内 recall 热态 4–10ms，8s 已是病态
+SEMANTIC_CALL_TIMEOUT = 180.0  # 语义召回首次要冷启 Python 编码器（本机实测 27–74s），按冷启动放宽
 STOP_TIMEOUT = 3.0
 CURSOR_KEEP = 300           # 去重游标保留的哈希条数
 BLOCK_MAX_CHARS = 400       # 注入的 system 文本上限（只给标题，不给正文）
@@ -165,14 +166,17 @@ class StarmemMemory(object):
             raise RuntimeError("找不到桥脚本：%s" % BRIDGE_PATH)
         if not self.kernel:
             raise RuntimeError("找不到 starmem kernel/src/index.js（可用 DESKPET_STARMEM_KERNEL 指定）")
+        # cwd 不能设在 PyInstaller 的 _internal：外部编码器 Python 在 -c 下会把 cwd 放进
+        # sys.path[0]，_internal 里的打包扩展会遮蔽/干扰 torch/transformers 导入（子进程秒退 1）。
         Path(self.home).mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
         env["DESKPET_STARMEM_KERNEL"] = self.kernel
         env["STARMEM_HOME"] = self.home
+        env.setdefault("PYTHONIOENCODING", "utf-8")
         cmd = [self.node, BRIDGE_PATH, "--kernel", self.kernel, "--home", self.home]
         self._proc = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            cwd=BASE_DIR, env=env, bufsize=0, creationflags=CREATE_NO_WINDOW)
+            cwd=self.home, env=env, bufsize=0, creationflags=CREATE_NO_WINDOW)
         self._reader_thread = threading.Thread(target=self._read_loop, name="starmem-out", daemon=True)
         self._reader_thread.start()
         self._stderr_thread = threading.Thread(target=self._err_loop, name="starmem-err", daemon=True)
@@ -337,6 +341,27 @@ class StarmemMemory(object):
         return self._call({"argv": list(argv)}, timeout=timeout)
 
     # -- 接缝 1：答前召回 ----------------------------------------------
+    def recall_items(self, query, limit=None, semantic=None):
+        """返回 starmem recall --brief 的条目列表；桥异常抛 RuntimeError。"""
+        if not self.available():
+            raise RuntimeError("星核记忆未就绪")
+        query = (query or "").strip()
+        if not query:
+            return []
+        want = self.cfg.get("semantic") if semantic is None else bool(semantic)
+        argv = ["recall", query, "--brief",
+                "--limit", str(int(limit or self.cfg.get("recall_limit") or 5)),
+                "--as", "owner"]
+        if not want:
+            argv.append("--lexical")
+        res = self._call({"argv": argv}, timeout=SEMANTIC_CALL_TIMEOUT if want else CALL_TIMEOUT)
+        self._counters["recalls"] += 1
+        if not res.get("ok"):
+            err = res.get("error") or {}
+            raise RuntimeError(err.get("message") or "召回失败")
+        items = ((res.get("data") or {}).get("results") or [])
+        return list(items) if isinstance(items, list) else []
+
     def recall_block(self, query, limit=None, semantic=None):
         """把召回结果压成一段 system 文本；只给标题，正文留给模型自己判断。
 
@@ -345,20 +370,12 @@ class StarmemMemory(object):
         """
         if not self.available():
             return ""
-        query = (query or "").strip()
-        if not query:
+        if not (query or "").strip():
             return ""
-        want = self.cfg.get("semantic") if semantic is None else bool(semantic)
-        argv = ["recall", query, "--brief",
-                "--limit", str(int(limit or self.cfg.get("recall_limit") or 5)),
-                "--as", "owner"]
-        if not want:
-            argv.append("--lexical")
-        res = self._call({"argv": argv})
-        self._counters["recalls"] += 1
-        if not res.get("ok"):
+        try:
+            items = self.recall_items(query, limit=limit, semantic=semantic)
+        except Exception:
             return ""
-        items = ((res.get("data") or {}).get("results") or [])
         lines = []
         for index, item in enumerate(items, 1):
             title = str(item.get("title") or "").strip().replace("\n", " ")

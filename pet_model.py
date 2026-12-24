@@ -696,10 +696,33 @@ class PetController(object):
             self.resume_idle()
             self.log("[动作] %s 播放结束，保持当前状态" % self._stop_reason)
 
+    def _skip_shared_param_off(self, item):
+        """同互斥组共用参数时，未选中的 off 不能覆盖组内已选中项的值。
+
+        大肥鱼三体型共用 Clothes2，但各自都有 off=0.0；若体型 2 曾在 state 里，
+        每帧回写会把体型 1 的 0.4 覆盖成 0.0。
+        """
+        key = item.get("id")
+        if self.state.get(key):
+            return False
+        group = item.get("exclusive")
+        pid = item.get("param")
+        if not group or not pid:
+            return False
+        return any(
+            other is not item
+            and other.get("exclusive") == group
+            and other.get("param") == pid
+            and self.state.get(other.get("id"))
+            for other in self.profile.switches
+        )
+
     def _apply_state_params(self):
         for item in self.profile.switches:
             key = item.get("id")
             if key not in self.state:
+                continue
+            if self._skip_shared_param_off(item):
                 continue
             pid = item.get("param")
             if not pid:
@@ -884,7 +907,8 @@ class PetController(object):
         for item in self.profile.switches:
             key = item.get("id")
             if key in self.state:
-                self._apply_switch(item, self.state[key])
+                if not self._skip_shared_param_off(item):
+                    self._apply_switch(item, self.state[key])
             elif item.get("default"):
                 self.state[key] = True
                 self._apply_switch(item, True)

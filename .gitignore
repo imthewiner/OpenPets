@@ -11,9 +11,10 @@ __pycache__/
 venv/
 venv-*/
 
-# 构建产物
+# 构建产物与发布资产（二进制上传到 GitHub Releases，不进 git）
 build/
 dist/
+release/
 CMakeCache.txt
 CMakeFiles/
 

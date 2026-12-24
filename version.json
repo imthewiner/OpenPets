@@ -1,0 +1,7 @@
+{
+  "version": "1.0.2",
+  "productName": "OpenPets",
+  "channel": "stable",
+  "appId": "studio.openpets.desktop",
+  "feedUrl": "https://github.com/imthewiner/OpenPets/releases/latest/download/manifest.json"
+}
