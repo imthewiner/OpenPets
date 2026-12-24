@@ -47,6 +47,10 @@ if ($CheckOnly) {
   exit 0
 }
 
+# Windows PowerShell 5.1 下原生命令的 stderr（如 gh 的 release not found）会触发
+# NativeCommandError；发布阶段改由显式检查 $LASTEXITCODE 判定失败。
+$ErrorActionPreference = 'Continue'
+
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Fail '找不到 GitHub CLI（gh）' }
 & gh auth status 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) { Fail 'gh 未登录，先执行 gh auth login' }
