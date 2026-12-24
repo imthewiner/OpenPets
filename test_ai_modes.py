@@ -442,7 +442,7 @@ class UiIntegrationTests(unittest.TestCase):
             def __init__(self):
                 self.messages = []
 
-            def show_speech_bubble_segmented(self, text):
+            def show_speech_bubble_segmented(self, text, speak=True):
                 self.messages.append(text)
 
         for name in ("_add_action", "_ai_config", "_headless_config",
@@ -567,8 +567,10 @@ class UiIntegrationTests(unittest.TestCase):
                 self.conversation_history = []
                 self.qwen_thread = None
 
-            def show_speech_bubble_segmented(self, text):
+            def show_speech_bubble_segmented(self, text, speak=True):
                 self.bubbles.append(text)
+                if speak:
+                    self.play_tts_in_thread(text)
 
             def play_tts_in_thread(self, text):
                 self.tts.append(text)
@@ -657,7 +659,7 @@ class UiIntegrationTests(unittest.TestCase):
                 conversation_history = []
                 qwen_thread = None
 
-                def show_speech_bubble_segmented(self, text):
+                def show_speech_bubble_segmented(self, text, speak=True):
                     pass
 
                 def play_tts_in_thread(self, text):

@@ -25,8 +25,6 @@ BUILTIN = {
         "actions": ["create", "update", "delete", "restore"],
         "baseline": "skip",
         "privacy": "title_only",
-        "speak": False,
-        "speak_actions": ["create"],
         "max_events_per_tick": 3,
         "aggregate_window_sec": 10,
         "cooldown_sec": 5,

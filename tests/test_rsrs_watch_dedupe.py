@@ -35,8 +35,10 @@ class FakeTime(object):
 class Recorder(object):
     def __init__(self):
         self.events = []
+        self.payloads = []
 
     def __call__(self, payload, present=True):
+        self.payloads.append(dict(payload))
         self.events.append((payload.get("text"), present))
         return {"ok": True}
 
@@ -146,9 +148,46 @@ def test_seen_keeps_order_and_trims():
         rsrs_watch.time = old
 
 
+def test_all_memory_actions_request_speech():
+    """create/update/delete/restore 及聚合事件都请求播报，由全局 tts.enabled 决定是否出声。"""
+    ft = FakeTime()
+    old = rsrs_watch.time
+    rsrs_watch.time = ft
+    try:
+        actions = ["create", "update", "delete", "restore"]
+        rows = [row("s%d" % i, action, "2026-12-09T07:45:%02d.000Z" % i, "标题-%s" % action)
+                for i, action in enumerate(actions)]
+        w, rec, _ = build(rows, cfg={"cooldown_sec": 0, "max_events_per_tick": 10})
+        run(w, rec, 1)
+        speaks = [p["speak"] for p in rec.payloads]
+        assert speaks == [True, True, True, True], rec.payloads
+        assert "speak_actions" not in w.cfg
+        assert "speak" not in w.cfg
+    finally:
+        rsrs_watch.time = old
+
+
+def test_aggregate_event_requests_speech():
+    """超过 max_events_per_tick 聚合成一条时也请求播报。"""
+    ft = FakeTime()
+    old = rsrs_watch.time
+    rsrs_watch.time = ft
+    try:
+        rows = [row("a%d" % i, "update", "2026-12-09T07:45:%02d.000Z" % i, "记忆%d" % i)
+                for i in range(5)]
+        w, rec, _ = build(rows, cfg={"cooldown_sec": 0, "max_events_per_tick": 3})
+        run(w, rec, 1)
+        assert len(rec.payloads) == 1, rec.payloads
+        assert rec.payloads[0]["type"] == "memory.aggregate", rec.payloads
+        assert rec.payloads[0]["speak"] is True, rec.payloads
+    finally:
+        rsrs_watch.time = old
+
+
 def main():
     tests = [test_merge_create_update_same_ts, test_title_repeat_throttled,
-             test_different_entries_same_title_kept, test_seen_keeps_order_and_trims]
+             test_different_entries_same_title_kept, test_seen_keeps_order_and_trims,
+             test_all_memory_actions_request_speech, test_aggregate_event_requests_speech]
     ok = 0
     for t in tests:
         try:

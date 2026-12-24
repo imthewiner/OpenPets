@@ -249,7 +249,7 @@ class MenuAndDispatchTests(unittest.TestCase):
                 self.hotkey_registry = None
                 self.hotkey_triggered = Signal(self)
 
-            def show_speech_bubble_segmented(self, text):
+            def show_speech_bubble_segmented(self, text, speak=True):
                 self.bubbles.append(text)
 
         for name in ("_add_action", "_build_hotkeys_menu", "_hotkey_config",

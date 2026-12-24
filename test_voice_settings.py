@@ -264,7 +264,7 @@ class VoiceMenuTests(unittest.TestCase):
             def __init__(self):
                 self.bubbles = []
 
-            def show_speech_bubble_segmented(self, text):
+            def show_speech_bubble_segmented(self, text, speak=True):
                 self.bubbles.append(text)
 
         Stub._add_action = pet.FullBodyTrackingLive2DWidget._add_action

@@ -2039,7 +2039,7 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             print("[记忆] %s" % text)
             # ingest 内部会排回 Qt 主线程，别在 worker 里碰界面
             plane.ingest_event({"source": "starmem", "type": "memory.status",
-                                "title": "星核记忆", "text": text, "speak": False,
+                                "title": "星核记忆", "text": text, "speak": True,
                                 "dedupe_key": "starmem|toggle|%s" % ready})
 
         threading.Thread(target=worker, name="starmem-toggle", daemon=True).start()
@@ -2330,8 +2330,10 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             self.show_speech_bubble_segmented("语音服务未启动（看控制台日志）")
             return
         result = voice.submit("你好，我是大肥鱼，现在这样说话。")
-        self.show_speech_bubble_segmented(
-            "试听中…" if result.get("ok") else "试听失败：%s" % result.get("message"))
+        if result.get("ok"):
+            self.show_speech_bubble_segmented("试听中…", speak=False)
+        else:
+            self.show_speech_bubble_segmented("试听失败：%s" % result.get("message"))
 
     # -- 同步：账号 + P2P 配对 ------------------------------------------
     def _sync_status_snapshot(self):
@@ -2379,7 +2381,7 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             return
         try:
             plane.ingest_event({"source": "sync", "type": "sync.%s" % state,
-                                "title": "同步", "text": text, "speak": False,
+                                "title": "同步", "text": text, "speak": True,
                                 "dedupe_key": "sync|ui|%s" % text[:40]})
         except Exception as exc:
             print("[同步] 提示失败：%s" % exc)
@@ -2774,7 +2776,6 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             msg = pet_ai.pick_fallback_reply()
             print("[对话] AI 不可用（%s）：%s" % (backend.get("reason") or "未配置", msg))
             self.show_speech_bubble_segmented(msg)
-            self.play_tts_in_thread(msg)
             return
 
         # 在后台线程中处理对话；开着星核记忆时把召回函数一起带进去（在子线程里查，不卡 UI）
@@ -2806,7 +2807,6 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
             return
         print("[记忆指令] " + reply)
         self.show_speech_bubble_segmented(reply)
-        self.play_tts_in_thread(reply)
         if self.model:
             try:
                 self.model.SetRandomExpression()
@@ -2834,12 +2834,9 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
                 self.agent_session = session
         self._save_history(self.conversation_history)
 
-        # 压成桌宠该说的长度（模型偶尔还是会写小作文），再整段一次显示
+        # 压成桌宠该说的长度（模型偶尔还是会写小作文），再整段一次显示并跟随语音开关播报
         reply = self._tame_reply(reply)
         self.show_speech_bubble_segmented(reply)
-
-        # 在新线程中播放语音回复
-        self.play_tts_in_thread(reply)
 
         # 写完存：这轮问答落一条星核记忆（后台线程，失败不影响表现）
         self.memory_write_turn(user_text, reply)
@@ -2954,18 +2951,20 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         tts_thread = threading.Thread(target=tts_worker, daemon=True)
         tts_thread.start()
         
-    def show_speech_bubble(self, text):
+    def show_speech_bubble(self, text, speak=True):
         """兼容旧入口：统一走自适应气泡。"""
-        self.show_speech_bubble_segmented(text)
+        self.show_speech_bubble_segmented(text, speak=speak)
 
-    def show_speech_bubble_segmented(self, text):
-        """显示会话气泡：整段一次显示不切段，气泡高度随内容行数自适应。"""
+    def show_speech_bubble_segmented(self, text, speak=True):
+        """显示会话气泡并跟随全局语音播放开关播报；speak=False 只出气泡。"""
         self.hide_speech_bubble()
         self.speech_bubble = SpeechBubbleWindow(text, self)
         self._place_bubble()
         self.speech_bubble.show()
         token = self._bubble_token
         QTimer.singleShot(3000, lambda: self._hide_bubble_if(token))
+        if speak:
+            self.play_tts_in_thread(text)
 
     def _hide_bubble_if(self, token):
         if token == self._bubble_token:

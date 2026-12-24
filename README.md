@@ -55,7 +55,7 @@
 - **Live2D v3 桌面宠物**：透明窗口、点击穿透、按部位互动、动作 / 表情 / 效果 / 换肤。
 - **全局快捷键**：默认 `Ctrl+Space` 快速打开对话窗口并聚焦输入框，右键「设置 → 快捷键」可逐项修改。
 - **AI 对话双模式**：支持百炼 API Key 与本地 Headless Agent，无 AI 时自动使用兜底回复。
-- **可选语音链路**：麦克风 ASR、Qwen 对话、TTS 播报（DashScope / edge-tts / Windows SAPI）。TTS 为 `auto` 时优先在线；edge-tts 会显式沿用系统 `HTTPS_PROXY` / `HTTP_PROXY`（遵守 `NO_PROXY`）并自动重试，连续失败才降级到 Windows SAPI（机械音），降级原因写入日志与 `/status` 的 `voice.last_fallback`。
+- **可选语音链路**：麦克风 ASR、Qwen 对话、TTS 播报（DashScope / edge-tts / Windows SAPI）。TTS 为 `auto` 时优先在线；edge-tts 会显式沿用系统 `HTTPS_PROXY` / `HTTP_PROXY`（遵守 `NO_PROXY`）并自动重试，连续失败才降级到 Windows SAPI（机械音），降级原因写入日志与 `/status` 的 `voice.last_fallback`。所有气泡（对话回复、记忆动态、同步提示、控制面 `/say`）默认跟随右键「设置 → 语音 → 启用语音播放」开关播报；关掉后只出气泡不出声。
 - **本地控制面**：HTTP API + MCP 服务（`pet_mcp_server.py`）。
 - **可选记忆集成**：rsrs 动态监听、starmem 星核记忆、跨设备 P2P 同步（均为外部可选程序，仓库不含其源码）。
 - **DSH 事件桥接插件**：`dsh-deskpet-bridge/`。
@@ -232,7 +232,7 @@ python deskpet1.2.py --no-passthrough      # 关闭透明处点击穿透
 
 ## 可选集成（不随仓库分发）
 
-- **rsrs**：安装外部 `rsrs` CLI 后，`rsrs_watch.py` 通过 `rsrs --client-only history --json` 轮询新记忆并弹气泡；可用右键设置或 `/watch`、MCP `pet_watch` 控制。
+- **rsrs**：安装外部 `rsrs` CLI 后，`rsrs_watch.py` 通过 `rsrs --client-only history --json` 轮询新记忆并弹气泡；所有记忆动态（含更新与聚合）都跟随全局语音播放开关播报，不再使用旧的 `rsrs.speak` / `rsrs.speak_actions` 配置；可用右键设置或 `/watch`、MCP `pet_watch` 控制。
 - **starmem**：需自行安装 Node.js >= 22.5 与外部 starmem 内核；默认关闭，可在右键「设置」中开启。数据目录独立在 `%LOCALAPPDATA%\DeskPet\starmem`。
 - **跨设备同步**：`pet_sync_*.py` 复用 starmem 的 `list` / `remember` / `forget` 命令，基于账号 + 配对码做 P2P 加密同步。
 - **MCP / 控制面**：`pet_mcp_server.py` 通过 `control.json` 连接本机控制面；仅供本机回环使用。
@@ -242,6 +242,8 @@ python deskpet1.2.py --no-passthrough      # 关闭透明处点击穿透
 
 ```bash
 python tests/test_rsrs_watch_dedupe.py
+python tests/test_voice_all_bubbles.py -v
+python test_ai_modes.py -v
 python test_pet_sync.py -v
 python test_voice_settings.py -v          # 需要 PyQt5，offscreen 即可
 python test_hotkeys.py -v                 # 快捷键配置/注册/菜单/聚焦，需要 PyQt5，offscreen 即可

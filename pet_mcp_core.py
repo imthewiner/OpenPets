@@ -79,9 +79,9 @@ def _text_schema(desc, extra=None, required=None):
 TOOLS = [
     {
         "name": "pet_say",
-        "description": "让桌宠大肥鱼显示一句话气泡；speak=true 时同时尝试 TTS 发声。可附带表情/动作。",
+        "description": "让桌宠大肥鱼显示一句话气泡；默认跟随语音播放开关同时 TTS 发声，传 speak=false 可只显示不出声。可附带表情/动作。",
         "inputSchema": _text_schema("要说的话（≤500 字）", {
-            "speak": {"type": "boolean", "description": "是否同时 TTS 发声，默认 false"},
+            "speak": {"type": "boolean", "description": "是否同时 TTS 发声；不传跟随语音播放开关，显式 false 静音"},
             "expression": {"type": "string", "description": "同时设置的表情名，如 爱心眼/黑脸/流泪"},
             "motion": {"type": "object", "description": "同时播放的动作，如 {group:TapBody,index:0}"},
             "duration_ms": {"type": "integer", "description": "气泡停留毫秒（预留，当前用默认停留计时）"},
@@ -159,7 +159,8 @@ def call_tool(name, args):
         text = (args.get("text") or "").strip()
         if not text:
             return "text 不能为空", {"ok": False, "reason": "bad-request"}, True
-        payload = {"text": text, "speak": bool(args.get("speak"))}
+        speak = args.get("speak")
+        payload = {"text": text, "speak": True if speak is None else bool(speak)}
         for k in ("expression", "motion", "duration_ms"):
             if args.get(k) is not None:
                 payload[k] = args[k]

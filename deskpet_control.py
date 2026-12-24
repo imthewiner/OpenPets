@@ -85,10 +85,10 @@ class PetControlBridge(QObject):
                 c.set_expression(msg["expression"])
             if c and msg.get("motion"):
                 self._motion(c, msg["motion"])
-            w.show_speech_bubble_segmented(text)
-            if msg.get("speak"):
-                self._speak(text, msg.get("voice"), msg.get("rate"))
-            return {"ok": True, "data": {"shown": text, "speak": bool(msg.get("speak"))}}
+            speak = msg.get("speak")
+            speak = True if speak is None else bool(speak)
+            w.show_speech_bubble_segmented(text, speak=speak)
+            return {"ok": True, "data": {"shown": text, "speak": speak}}
         if op == "speak":
             return self._speak(msg["text"], msg.get("voice"), msg.get("rate"))
         if op == "motion":
@@ -379,7 +379,9 @@ class _Handler(BaseHTTPRequestHandler):
         if not plane.allow_say():
             return self._send(429, {"ok": False, "reason": "rate-limited",
                                     "message": "/say 每秒最多 %d 次" % SAY_RATE})
-        cmd = {"op": "say", "text": text, "speak": bool(payload.get("speak")),
+        speak = payload.get("speak")
+        speak = True if speak is None else bool(speak)
+        cmd = {"op": "say", "text": text, "speak": speak,
                "expression": payload.get("expression"), "motion": payload.get("motion")}
         result = plane.bridge.call(cmd)
         if result.get("ok"):
@@ -599,8 +601,10 @@ class ControlPlane(object):
             return {"seq": seq, "deduped": dup, "presented": False}
         text = str(payload.get("text") or title).strip()[:MAX_TEXT]
         if text:
+            speak = payload.get("speak")
+            speak = True if speak is None else bool(speak)
             self.bridge.call({"op": "say", "text": text,
-                              "speak": bool(payload.get("speak")),
+                              "speak": speak,
                               "expression": payload.get("expression"),
                               "motion": payload.get("motion")})
         return {"seq": seq, "deduped": False, "presented": bool(text)}
@@ -769,7 +773,7 @@ class ControlPlane(object):
             return
         state = str(payload.get("state") or "sync")
         self.ingest_event({"source": "sync", "type": "sync.%s" % state,
-                           "title": "同步", "text": text, "speak": False,
+                           "title": "同步", "text": text, "speak": True,
                            "dedupe_key": "sync|%s|%s" % (state, text[:40])})
 
     def ensure_memory_ready(self):

@@ -28,8 +28,6 @@ DEFAULTS = {
     "actions": ["create", "update", "delete", "restore"],
     "baseline": "skip",
     "privacy": "title_only",
-    "speak": False,
-    "speak_actions": ["create"],
     "max_events_per_tick": 3,
     "aggregate_window_sec": 10,
     "cooldown_sec": 5,
@@ -210,7 +208,7 @@ class RsrsWatcher(object):
             title = "记忆库有 %d 条新动态" % len(new)
             bucket = int(time.time() // max(1, cfg["aggregate_window_sec"]))
             self.ingest({"source": "rsrs", "type": "memory.aggregate", "title": title,
-                         "text": title, "speak": False,
+                         "text": title, "speak": True,
                          "dedupe_key": "rsrs|aggregate|%d" % bucket}, present=True)
             self.status["emitted"] += 1
             return
@@ -226,14 +224,14 @@ class RsrsWatcher(object):
                 if head:
                     title = "%s｜%s" % (title, head[:80])
             text = ACTION_TEXT.get(action, "%s") % title
-            speak = bool(cfg["speak"]) and action in cfg["speak_actions"]
+            # 所有记忆动态都请求播报，是否出声统一由全局语音播放开关（tts.enabled）决定
             # 活动轨迹这类条目会被反复 update、标题不变：同一条记忆的相同文案在窗口内只出一次
             rkey = "%s|%s" % (r.get("entry_id"), text)
             last = self._title_emit.get(rkey)
             repeat = repeat_sec > 0 and last is not None and (now - last) < repeat_sec
             present = (not repeat) and (now - self._last_emit) >= cfg["cooldown_sec"]
             self.ingest({"source": "rsrs", "type": "memory.%s" % action, "title": title,
-                         "text": text, "speak": speak,
+                         "text": text, "speak": True,
                          "dedupe_key": "rsrs|%s" % self._key(r)}, present=present)
             if present:
                 self._title_emit[rkey] = now

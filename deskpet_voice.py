@@ -9,7 +9,7 @@ provider 优先级：dashscope（有 key）→ edge-tts（有网络/中文音色
 enabled / provider / model / voice / edge_voice / sapi_voice / rate / volume / lip_sync。
 apply_config() 现场生效，不用重启。
 
-控制面 /speak 与 /say{speak:true} 走本服务，不再看 data/input_disabled.flag；
+控制面 /speak、/say 与 /event（默认播报，显式 speak=false 静音）走本服务，不再看 data/input_disabled.flag；
 旧对话框路径仍用 chart.tts.realtime_tts_speak（保留 flag 语义）。
 """
 from __future__ import print_function
