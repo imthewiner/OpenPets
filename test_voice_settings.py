@@ -177,6 +177,71 @@ class TtsConfigTests(unittest.TestCase):
         rates = [value for value, _ in self.voice.RATE_CHOICES]
         self.assertIn("+0%", rates)
 
+    def test_edge_proxy_candidates_read_env_and_no_proxy(self):
+        names = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
+                 "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy")
+        saved = {name: os.environ.get(name) for name in names}
+        try:
+            for name in names:
+                os.environ.pop(name, None)
+            os.environ["HTTPS_PROXY"] = "http://127.0.0.1:7890"
+            os.environ["NO_PROXY"] = "localhost,*.aliyuncs.com"
+            self.assertEqual(self.voice.edge_proxy_candidates(),
+                             ["http://127.0.0.1:7890", None])
+            os.environ["NO_PROXY"] = ".bing.com"
+            self.assertEqual(self.voice.edge_proxy_candidates(), [None])
+            os.environ.pop("NO_PROXY", None)
+            os.environ["HTTPS_PROXY"] = "127.0.0.1:7890"
+            self.assertEqual(self.voice.edge_proxy_candidates(),
+                             ["http://127.0.0.1:7890", None])
+        finally:
+            for name, value in saved.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+
+    def test_edge_provider_retries_with_proxy(self):
+        import types
+        calls = []
+
+        class FakeCommunicate(object):
+            def __init__(self, text, voice, rate=None, proxy=None):
+                self.proxy = proxy
+                calls.append(proxy)
+
+            async def save(self, path):
+                if len(calls) == 1:
+                    raise RuntimeError("NoAudioReceived")
+                with open(path, "wb") as handle:
+                    handle.write(b"ID3fake")
+
+        fake = types.ModuleType("edge_tts")
+        fake.Communicate = FakeCommunicate
+        old_module = sys.modules.get("edge_tts")
+        old_proxy = os.environ.get("HTTPS_PROXY")
+        sys.modules["edge_tts"] = fake
+        os.environ["HTTPS_PROXY"] = "http://127.0.0.1:7890"
+        path = os.path.join(TMP_DIR, "edge_fake.mp3")
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+            self.voice.EdgeProvider().synthesize(
+                "测试", "zh-CN-XiaoxiaoNeural", "+0%", path)
+            self.assertEqual(calls, ["http://127.0.0.1:7890", None])
+            self.assertGreater(os.path.getsize(path), 0)
+        finally:
+            if old_module is None:
+                sys.modules.pop("edge_tts", None)
+            else:
+                sys.modules["edge_tts"] = old_module
+            if old_proxy is None:
+                os.environ.pop("HTTPS_PROXY", None)
+            else:
+                os.environ["HTTPS_PROXY"] = old_proxy
+            if os.path.exists(path):
+                os.remove(path)
+
 
 class VoiceMenuTests(unittest.TestCase):
     """右键菜单真的建得出来，点开关真的落到用户配置。"""

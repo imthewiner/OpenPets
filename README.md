@@ -55,7 +55,7 @@
 - **Live2D v3 桌面宠物**：透明窗口、点击穿透、按部位互动、动作 / 表情 / 效果 / 换肤。
 - **全局快捷键**：默认 `Ctrl+Space` 快速打开对话窗口并聚焦输入框，右键「设置 → 快捷键」可逐项修改。
 - **AI 对话双模式**：支持百炼 API Key 与本地 Headless Agent，无 AI 时自动使用兜底回复。
-- **可选语音链路**：麦克风 ASR、Qwen 对话、TTS 播报（DashScope / edge-tts / Windows SAPI）。
+- **可选语音链路**：麦克风 ASR、Qwen 对话、TTS 播报（DashScope / edge-tts / Windows SAPI）。TTS 为 `auto` 时优先在线；edge-tts 会显式沿用系统 `HTTPS_PROXY` / `HTTP_PROXY`（遵守 `NO_PROXY`）并自动重试，连续失败才降级到 Windows SAPI（机械音），降级原因写入日志与 `/status` 的 `voice.last_fallback`。
 - **本地控制面**：HTTP API + MCP 服务（`pet_mcp_server.py`）。
 - **可选记忆集成**：rsrs 动态监听、starmem 星核记忆、跨设备 P2P 同步（均为外部可选程序，仓库不含其源码）。
 - **DSH 事件桥接插件**：`dsh-deskpet-bridge/`。

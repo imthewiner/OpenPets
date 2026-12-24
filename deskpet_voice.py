@@ -21,6 +21,7 @@ import math
 import os
 import subprocess
 import threading
+import time
 import wave
 from collections import deque
 from pathlib import Path
@@ -139,9 +140,49 @@ def cache_dir():
 
 
 # ---------------------------------------------------------------- providers
+def _no_proxy_matches(host, no_proxy):
+    host = (host or "").strip().lower().strip(".")
+    for raw in (no_proxy or "").split(","):
+        item = raw.strip().lower()
+        if not item:
+            continue
+        if item == "*":
+            return True
+        item = item.split(":")[0].lstrip(".")
+        if item.startswith("*."):
+            item = item[2:]
+        if not item:
+            continue
+        if host == item or host.endswith("." + item):
+            return True
+    return False
+
+
+def edge_proxy_candidates(host="speech.platform.bing.com"):
+    """Edge TTS 连接候选：[环境代理（可用时）, None 直连]。
+
+    edge-tts 默认不读 HTTP(S)_PROXY，而本机直连微软语音服务经常返回空音频
+    （NoAudioReceived），只有经系统代理才稳定；代理挂了再退回直连兜底。
+    """
+    no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    proxy = ""
+    if not _no_proxy_matches(host, no_proxy):
+        for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy",
+                     "ALL_PROXY", "all_proxy"):
+            value = (os.environ.get(name) or "").strip()
+            if value:
+                proxy = value if "://" in value else "http://" + value
+                break
+    candidates = [proxy] if proxy else []
+    candidates.append(None)
+    return candidates
+
+
 class EdgeProvider(object):
     name = "edge-tts"
     ext = ".mp3"
+    ATTEMPTS_PER_ROUTE = 3
+    ATTEMPT_TIMEOUT = 12
 
     def __init__(self, default_voice=DEFAULT_EDGE_VOICE):
         self.default_voice = default_voice or DEFAULT_EDGE_VOICE
@@ -153,11 +194,37 @@ class EdgeProvider(object):
         import edge_tts
         v = voice or self.default_voice
         r = rate if isinstance(rate, str) and rate.endswith("%") else "+0%"
+        deadline = time.monotonic() + SYNTH_TIMEOUT
+        errors = []
+        routes = edge_proxy_candidates()
+        for attempt in range(1, self.ATTEMPTS_PER_ROUTE + 1):
+            for proxy in routes:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.5:
+                    break
 
-        async def run():
-            comm = edge_tts.Communicate(text, v, rate=r)
-            await asyncio.wait_for(comm.save(out_path), timeout=SYNTH_TIMEOUT)
-        asyncio.run(run())
+                async def run():
+                    comm = edge_tts.Communicate(text, v, rate=r, proxy=proxy)
+                    await asyncio.wait_for(
+                        comm.save(out_path),
+                        timeout=min(remaining, self.ATTEMPT_TIMEOUT))
+
+                try:
+                    asyncio.run(run())
+                    if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+                        return
+                    raise RuntimeError("edge-tts 输出为空")
+                except Exception as exc:
+                    route = "proxy" if proxy else "direct"
+                    errors.append("%s#%d: %s" % (route, attempt, exc))
+                    try:
+                        if os.path.exists(out_path):
+                            os.remove(out_path)
+                    except Exception:
+                        pass
+            if deadline - time.monotonic() <= 0.5:
+                break
+        raise RuntimeError("；".join(errors[-3:]) or "edge-tts 无输出")
 
 
 class SapiProvider(object):
@@ -287,6 +354,7 @@ class VoiceService(QObject):
         self._current = None
         self._last_provider = None
         self._last_error = None
+        self._last_fallback = None
         self._mouth_phase = 0.0
         self._lip = QTimer(self)
         self._lip.setInterval(33)
@@ -351,6 +419,7 @@ class VoiceService(QObject):
             "playing": self._state == "playing",
             "queued": len(self._queue),
             "last_error": self._last_error,
+            "last_fallback": self._last_fallback,
             "cache_dir": str(cache_dir()),
             "enabled": self.enabled(),
             "provider_selected": self.cfg.get("provider"),
@@ -385,6 +454,7 @@ class VoiceService(QObject):
         text, voice, rate = req["text"], req["voice"], req["rate"]
         result = {"text": text}
         last_err = None
+        fallbacks = []
         for p in self.providers:
             if not p.available():
                 continue
@@ -393,23 +463,26 @@ class VoiceService(QObject):
                 .encode("utf-8")).hexdigest()
             path = cache_dir() / (key + p.ext)
             if path.exists() and path.stat().st_size > 0:
-                result.update(path=str(path), provider=p.name)
+                result.update(path=str(path), provider=p.name, fallbacks=list(fallbacks))
                 self._ready.emit(result)
                 return
             try:
                 p.synthesize(text, voice, rate, str(path))
                 if path.exists() and path.stat().st_size > 0:
-                    result.update(path=str(path), provider=p.name)
+                    result.update(path=str(path), provider=p.name, fallbacks=list(fallbacks))
                     self._ready.emit(result)
                     return
                 raise RuntimeError("输出为空")
             except Exception as exc:
                 last_err = "%s: %s" % (p.name, exc)
+                fallbacks.append(last_err)
+                print("[语音] %s 合成失败，尝试下一个：%s" % (p.name, exc))
                 try:
                     path.unlink()
                 except Exception:
                     pass
                 continue
+        result["fallbacks"] = fallbacks
         result["error"] = last_err or "没有可用 provider"
         self._ready.emit(result)
 
@@ -417,18 +490,24 @@ class VoiceService(QObject):
     def _on_ready(self, info):
         if info.get("error"):
             self._last_error = info["error"]
+            fallbacks = info.get("fallbacks") or []
+            self._last_fallback = "；".join(fallbacks) if fallbacks else None
             print("[语音] 合成失败：%s" % info["error"])
             self._state = "idle"
             self._next()
             return
         self._last_error = None
         self._last_provider = info.get("provider")
+        fallbacks = info.get("fallbacks") or []
+        self._last_fallback = "；".join(fallbacks) if fallbacks else None
         self._state = "playing"
         self.player.setMedia(QMediaContent(QUrl.fromLocalFile(info["path"])))
         self.player.play()
         if self._lip_sync() and self._has_mouth():
             self._mouth_phase = 0.0
             self._lip.start()
+        if fallbacks:
+            print("[语音] 已降级到 %s 播放：%s" % (self._last_provider, self._last_fallback))
         print("[语音] 播放（%s）：%s" % (info.get("provider"), info.get("text", "")[:30]))
 
     def _on_state(self, state):
