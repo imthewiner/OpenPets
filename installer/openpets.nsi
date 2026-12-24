@@ -8,7 +8,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "OpenPets"
-!define APPVERSION "1.0.4"
+!define APPVERSION "1.0.5"
 !define APPEXE "OpenPets.exe"
 !define PUBLISHER "OpenPets Studio"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenPets"

@@ -1,8 +1,9 @@
 {
-  "version": "1.0.4",
+  "version": "1.0.5",
   "productName": "OpenPets",
   "channel": "stable",
   "appId": "studio.openpets.desktop",
   "feedUrl": "https://github.com/imthewiner/OpenPets/releases/latest/download/manifest.json",
-  "notes": "Edge TTS 走系统代理并重试，修复语音降级为机械音；记忆更新等气泡统一跟随语音播放开关播报。"
+  "feedFallbacks": [],
+  "notes": "自动更新加固：清单与补丁先直连再走代理，代理软件关掉也不会再报连接失败；多个下载地址自动重试；新增增量补丁，升级只下变更文件，不用重装。"
 }

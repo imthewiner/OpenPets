@@ -27,6 +27,17 @@ if "--openpets-apply-update" in sys.argv:
         print("更新替换失败：%s" % _upd_exc)
         raise SystemExit(1)
 
+# ---- 自动更新：以 --openpets-update-now 启动时，前台检查+下载，退出后由替换进程覆盖 ----
+if "--openpets-update-now" in sys.argv:
+    try:
+        import updater as _updater_now
+        raise SystemExit(_updater_now.update_now())
+    except SystemExit:
+        raise
+    except Exception as _upd_exc:
+        print("更新失败：%s" % _upd_exc)
+        raise SystemExit(1)
+
 try:
     # 本项目中已有的模块，直接导入（与工作目录同级）
     import chart.asr2 as asr2

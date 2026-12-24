@@ -33,11 +33,21 @@ import time
 import urllib.request
 import zipfile
 
+# 发布通道：GitHub Release 的 latest 清单（客户端只依赖这一个固定 URL）
 DEFAULT_FEED = "https://github.com/imthewiner/OpenPets/releases/latest/download/manifest.json"
 
-# 用户数据：更新时绝不覆盖
+UA = "OpenPets-Updater/1.1"
+
+# 两个 opener：直连（忽略 HTTP_PROXY 等环境变量）与环境代理。
+# 国内机器常见"代理软件关了、HTTP_PROXY 还留着"，此时环境代理会让所有请求
+# 直接 ConnectionRefused（updater.log 里那些 WinError 10061 就是这个），
+# 所以一律先直连、失败再退回环境代理。
+_OPENER_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_OPENER_ENV = urllib.request.build_opener()
+
+# 用户数据：更新时绝不覆盖（version.json 是程序元数据，必须跟着更新走，否则会一直判定"有新版本"）
 PROTECTED = (".env", os.path.join("config", "integrations.json"), "data", "logs",
-             "deskpet1.2.log", "version.json", "__pycache__")
+             "deskpet1.2.log", "__pycache__")
 
 _state = {"ready": None, "error": None, "checked": False}
 
@@ -98,35 +108,81 @@ def _ver_tuple(v):
     return tuple(out[:4])
 
 
-def feed_url(cfg=None):
+def feed_urls(cfg=None):
+    """按优先级返回候选清单地址：环境变量 > 配置 feedUrl > feedFallbacks > 内置 GitHub。"""
     cfg = cfg or local_version()[1]
-    return os.environ.get("OPENPETS_FEED_URL") or cfg.get("feedUrl") or DEFAULT_FEED
+    urls = []
+    env = os.environ.get("OPENPETS_FEED_URL")
+    if env and env.strip():
+        urls.append(env.strip())
+    for key in ("feedUrl", "feedFallbacks"):
+        value = cfg.get(key)
+        if isinstance(value, str) and value.strip():
+            urls.append(value.strip())
+        elif isinstance(value, list):
+            urls.extend([str(v).strip() for v in value if str(v).strip()])
+    urls.append(DEFAULT_FEED)
+    seen, out = set(), []
+    for u in urls:
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
 
 
-def _get(url, timeout=20):
-    req = urllib.request.Request(url, headers={"User-Agent": "OpenPets-Updater/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+def feed_url(cfg=None):
+    return feed_urls(cfg)[0]
+
+
+def _urlopen(url, timeout, method=None):
+    """先绕开环境代理直连，失败再退回系统/环境代理；两路都失败才抛错。"""
+    errors = []
+    for name, opener in (("直连", _OPENER_DIRECT), ("代理", _OPENER_ENV)):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA}, method=method)
+            return opener.open(req, timeout=timeout)
+        except Exception as e:  # noqa: BLE001 - 两路都要试过再报错
+            errors.append("%s失败(%s)" % (name, e))
+    raise RuntimeError("%s -> %s" % (url, "；".join(errors)))
+
+
+def _get(url, timeout=20, retries=3):
+    last = None
+    for attempt in range(retries):
+        try:
+            with _urlopen(url, timeout) as r:
+                return r.read()
+        except Exception as e:  # noqa: BLE001
+            last = e
+            if attempt + 1 < retries:
+                time.sleep(1.5 * (attempt + 1))
+                log("清单请求重试 %d/%d" % (attempt + 1, retries))
+    raise last
 
 
 # --------------------------------------------------------------------------- 检查
 def check(timeout=20):
     """返回 (has_update, info)。任何异常都吞掉，只记日志。"""
     cur, cfg = local_version()
-    url = feed_url(cfg)
-    try:
-        raw = _get(url, timeout=timeout)
-        info = json.loads(raw.decode("utf-8-sig"))
-    except Exception as e:
-        _state["error"] = str(e)
-        log("检查更新失败（忽略）：%s" % e)
+    info = None
+    errors = []
+    for url in feed_urls(cfg):
+        try:
+            raw = _get(url, timeout=timeout)
+            info = json.loads(raw.decode("utf-8-sig"))
+            break
+        except Exception as e:  # noqa: BLE001 - 换下一个源
+            errors.append("%s -> %s" % (url, e))
+    if info is None:
+        _state["error"] = "；".join(errors)
+        log("检查更新失败（忽略）：%s" % _state["error"])
         return False, None
     _state["checked"] = True
     remote = str(info.get("version") or "0.0.0")
     if _ver_tuple(remote) <= _ver_tuple(cur):
         log("已是最新：本地 %s / 线上 %s" % (cur, remote))
         return False, info
-    log("发现新版本：本地 %s -> %s" % (cur, remote))
+    log("发现新版本：本地 %s -> %s（清单 %s）" % (cur, remote, url))
     return True, info
 
 
@@ -139,41 +195,96 @@ def _sha256(path):
     return h.hexdigest()
 
 
+def _patch_plan(info, cur, cfg):
+    """决定这次下全量还是增量，返回 (payload 字典, 是否增量)。
+
+    清单里的 url/size/sha256 是全量补丁；delta 是相对某个基线版本的差量包。
+    只有本地版本正好等于 delta.base 时，差量包才是完整可信的，其余一律走全量。
+    """
+    delta = info.get("delta")
+    if isinstance(delta, dict):
+        base = str(delta.get("base") or "")
+        if base and _ver_tuple(base) == _ver_tuple(cur):
+            return delta, True
+    return info, False
+
+
+def _candidate_urls(plan, info, cfg):
+    """候选下载地址：清单里的绝对 url 优先，其次按各个清单源推同目录地址。"""
+    urls = []
+    if plan.get("url"):
+        urls.append(str(plan["url"]))
+    name = plan.get("file") or info.get("file") or ("OpenPets-patch-%s.zip" % info.get("version"))
+    for feed in feed_urls(cfg):
+        urls.append(feed.rsplit("/", 1)[0] + "/" + name)
+    seen, out = set(), []
+    for u in urls:
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
 def download(info):
     """下载补丁到 %LOCALAPPDATA%\\OpenPets\\updates，校验后写 pending.json。"""
     cur, cfg = local_version()
-    base = feed_url(cfg).rsplit("/", 1)[0]
-    name = info.get("file") or ("OpenPets-patch-%s.zip" % info.get("version"))
-    url = info.get("url") or (base + "/" + name)
+    plan, is_delta = _patch_plan(info, cur, cfg)
+    name = plan.get("file") or info.get("file") or ("OpenPets-patch-%s.zip" % info.get("version"))
     dest_dir = os.path.join(data_dir(), "updates")
     os.makedirs(dest_dir, exist_ok=True)
     tmp = os.path.join(dest_dir, name + ".part")
     dest = os.path.join(dest_dir, name)
+    expect = plan.get("size")
+    sha = plan.get("sha256")
 
-    log("开始下载 %s" % url)
-    req = urllib.request.Request(url, headers={"User-Agent": "OpenPets-Updater/1.0"})
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
-        shutil.copyfileobj(r, f)
-    size = os.path.getsize(tmp)
-    expect = info.get("size")
-    if expect and int(expect) != size:
-        os.remove(tmp)
-        raise RuntimeError("大小不一致：期望 %s，实际 %s" % (expect, size))
-    sha = info.get("sha256")
-    if sha and _sha256(tmp).lower() != str(sha).lower():
-        os.remove(tmp)
-        raise RuntimeError("sha256 校验失败")
+    log("开始下载%s补丁 %s（%s）" % ("增量" if is_delta else "全量", name,
+                                 "%.1f MB" % (int(expect) / 1048576.0) if expect else "大小未知"))
+
+    last_error = None
+    for url in _candidate_urls(plan, info, cfg):
+        try:
+            got = 0
+            next_report = 20 * 1024 * 1024
+            with _urlopen(url, 60) as r, open(tmp, "wb") as f:
+                while True:
+                    chunk = r.read(256 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    got += len(chunk)
+                    if got >= next_report:
+                        log("下载中 %.1f MB" % (got / 1048576.0))
+                        next_report += 20 * 1024 * 1024
+            size = os.path.getsize(tmp)
+            if expect and int(expect) != size:
+                raise RuntimeError("大小不一致：期望 %s，实际 %s" % (expect, size))
+            if sha and _sha256(tmp).lower() != str(sha).lower():
+                raise RuntimeError("sha256 校验失败")
+            log("下载完成并校验通过：%s（%.2f MB%s）" % (name, size / 1048576.0,
+                                                 "，增量" if is_delta else ""))
+            break
+        except Exception as e:  # noqa: BLE001 - 换下一个候选地址
+            last_error = e
+            log("下载失败 %s：%s" % (url, e))
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except Exception:
+                pass
+    else:
+        raise RuntimeError("所有下载地址都失败：%s" % last_error)
+
     os.replace(tmp, dest)
     pending = {
         "version": info.get("version"),
         "zip": dest,
-        "files": info.get("files") or [],
+        "files": plan.get("files") or info.get("files") or [],
         "notes": info.get("notes") or "",
+        "delta": bool(is_delta),
     }
     with open(os.path.join(data_dir(), "pending.json"), "w", encoding="utf-8") as f:
         json.dump(pending, f, ensure_ascii=False, indent=2)
     _state["ready"] = pending
-    log("下载完成并校验通过：%s（%.1f MB）" % (dest, size / 1024 / 1024))
     return pending
 
 
@@ -222,8 +333,13 @@ def _is_protected(rel):
     return False
 
 
+_spawned = {"done": False}
+
+
 def install_pending_on_exit():
     """主程序退出前调用：有补丁就拉起替换进程（独立进程，不受本进程退出影响）。"""
+    if _spawned["done"]:
+        return False
     info = pending()
     if not info or not os.path.exists(info.get("zip") or ""):
         return False
@@ -236,11 +352,33 @@ def install_pending_on_exit():
         DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         subprocess.Popen(args, creationflags=DETACHED, close_fds=True,
                          cwd=os.path.dirname(exe))
+        _spawned["done"] = True
         log("已拉起替换进程：%s" % " ".join(args))
         return True
     except Exception as e:
         log("拉起替换进程失败：%s" % e)
         return False
+
+
+def update_now():
+    """--openpets-update-now：前台检查并下载，成功就立刻安排替换，返回退出码。
+
+    给"想马上更新、不想等下次退出"的用户和排障用；界面不会启动。
+    """
+    cur, _cfg = local_version()
+    has, info = check()
+    if not has:
+        log("没有可用更新（本地 %s）" % cur)
+        return 0
+    try:
+        pending_info = download(info)
+    except Exception as e:  # noqa: BLE001
+        log("更新失败：%s" % e)
+        return 1
+    if not getattr(sys, "frozen", False):
+        log("源码模式只下载不替换：已就绪 %s" % pending_info.get("zip"))
+        return 0
+    return 0 if install_pending_on_exit() else 1
 
 
 def apply_from_argv(argv=None):
@@ -281,15 +419,33 @@ def apply_from_argv(argv=None):
         log("覆盖失败：%s" % e)
         return 1
 
-    # 更新本地版本号（zip 里通常带 version.json，这里再兜底写一次）
+    # 更新本地版本号：补丁里带的是 _internal\version.json（onefile/onedir 布局不同），
+    # 统一把同一份内容写到已存在的那些位置，避免更新后版本号不涨、每次启动都重下。
     try:
+        data = None
         with zipfile.ZipFile(zip_path) as z:
-            if "version.json" in z.namelist():
-                with z.open("version.json") as f:
-                    data = json.loads(f.read().decode("utf-8"))
-                with open(os.path.join(target, "version.json"), "w", encoding="utf-8") as f:
+            names = z.namelist()
+            for name in ("version.json", "_internal/version.json"):
+                if name in names:
+                    with z.open(name) as f:
+                        data = json.loads(f.read().decode("utf-8"))
+                    break
+        if data:
+            wrote = []
+            internal = os.path.join(target, "_internal")
+            if os.path.isdir(internal):
+                path = os.path.join(internal, "version.json")
+                with open(path, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
-                log("版本号已更新为 %s" % data.get("version"))
+                wrote.append(path)
+            root_ver = os.path.join(target, "version.json")
+            if os.path.exists(root_ver) or not wrote:
+                with open(root_ver, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False, indent=2)
+                wrote.append(root_ver)
+            log("版本号已更新为 %s（%s）" % (data.get("version"), "、".join(wrote)))
+        else:
+            log("补丁里没有 version.json，版本号保持原样")
     except Exception as e:
         log("写版本号失败（不影响运行）：%s" % e)
 
@@ -322,6 +478,8 @@ def _pid_alive(pid):
 if __name__ == "__main__":
     if "--openpets-apply-update" in sys.argv:
         raise SystemExit(apply_from_argv())
+    if "--openpets-update-now" in sys.argv:
+        raise SystemExit(update_now())
     has, info = check()
     print("有更新" if has else "无更新")
     if has:
