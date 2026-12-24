@@ -3141,9 +3141,9 @@ class FullBodyTrackingLive2DWidget(QOpenGLWidget):
         """全局快捷键回调切回主线程后的分发。"""
         print("[快捷键] 触发：%s" % deskpet_hotkeys.ACTION_LABELS.get(action, action))
         try:
-            if action == "open_chat":
-                self.show_dialog(toggle=False)
-            elif action == "toggle_chat":
+            if action in ("open_chat", "toggle_chat"):
+                # 快速对话与切换对话窗口都按切换处理：未打开则打开并聚焦输入框，
+                # 已打开再按一次隐藏（与 Ctrl+Shift+Space 行为一致）。
                 self.show_dialog()
             elif action == "open_menu":
                 self.open_control_menu()

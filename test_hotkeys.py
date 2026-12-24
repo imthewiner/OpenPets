@@ -375,7 +375,7 @@ class MenuAndDispatchTests(unittest.TestCase):
         self.assertEqual(stub.emitted, ["open_chat", "toggle_chat"])
         stub._on_hotkey_triggered("open_chat")
         stub._on_hotkey_triggered("toggle_chat")
-        self.assertEqual(stub.show_dialog_calls, [False, True])
+        self.assertEqual(stub.show_dialog_calls, [True, True])
 
     def test_dispatch_actions(self):
         class FakeController(object):
@@ -433,7 +433,7 @@ class MenuAndDispatchTests(unittest.TestCase):
         dispatch("toggle_passthrough")
         dispatch("unknown_action")
         self.assertEqual(host.calls, [
-            ("show_dialog", False), ("show_dialog", True), "open_menu",
+            ("show_dialog", True), ("show_dialog", True), "open_menu",
             "hide_to_tray", "show_from_tray", "toggle_passthrough"])
         self.assertEqual(host.controller.calls,
                          ["random_motion", "random_effect", "stop_all"])
@@ -536,6 +536,60 @@ class MenuAndDispatchTests(unittest.TestCase):
             self.assertIsNotNone(dialog)
             self.assertTrue(dialog.isVisible())
             self.assertEqual(dialog.text_edit.focusPolicy(), pet.Qt.StrongFocus)
+        finally:
+            if host.dialog_window is not None:
+                host.dialog_window.close()
+            host.close()
+
+    def test_open_chat_hotkey_toggles_dialog(self):
+        from PyQt5.QtWidgets import QWidget
+        pet = self.pet
+        widget_cls = self.widget_cls
+
+        class Host(QWidget):
+            show_dialog = widget_cls.show_dialog
+            _show_dialog_ui = widget_cls._show_dialog_ui
+            _focus_dialog_window = widget_cls._focus_dialog_window
+            hide_dialog = widget_cls.hide_dialog
+            _on_hotkey_triggered = widget_cls._on_hotkey_triggered
+
+            def __init__(self):
+                super(Host, self).__init__()
+                self.model = object()
+                self.dialog_window = None
+
+            def _ai_status_text(self):
+                return "AI：测试"
+
+            def start_voice_recognition(self):
+                pass
+
+            def _stop_voice_recognition(self):
+                pass
+
+            def open_ai_menu(self):
+                pass
+
+            def _on_dialog_finished(self, result):
+                self.dialog_window = None
+
+        host = Host()
+        host.show()
+        try:
+            host._on_hotkey_triggered("open_chat")
+            for _ in range(10):
+                self.app.processEvents()
+                time.sleep(0.01)
+            first = host.dialog_window
+            self.assertIsNotNone(first)
+            self.assertTrue(first.isVisible())
+            self.assertEqual(first.text_edit.focusPolicy(), pet.Qt.StrongFocus)
+            host._on_hotkey_triggered("open_chat")
+            for _ in range(10):
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.assertIsNone(host.dialog_window)
+            self.assertFalse(first.isVisible())
         finally:
             if host.dialog_window is not None:
                 host.dialog_window.close()
