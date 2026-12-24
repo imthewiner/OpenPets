@@ -1,7 +1,8 @@
 {
-  "version": "1.0.3",
+  "version": "1.0.4",
   "productName": "OpenPets",
   "channel": "stable",
   "appId": "studio.openpets.desktop",
-  "feedUrl": "https://github.com/imthewiner/OpenPets/releases/latest/download/manifest.json"
+  "feedUrl": "https://github.com/imthewiner/OpenPets/releases/latest/download/manifest.json",
+  "notes": "Edge TTS 走系统代理并重试，修复语音降级为机械音；记忆更新等气泡统一跟随语音播放开关播报。"
 }
